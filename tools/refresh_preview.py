@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from brainsong.editor import compact_title, display_summary, render, select, summarize
+from brainsong.editor import competitor_slot_available, compact_title, display_summary, render, select, summarize
 from brainsong.pipeline import load
 from brainsong.provider import OfficialGLM
 from brainsong.secrets import api_key
@@ -31,6 +31,9 @@ def main():
             if not pending:
                 break
             for item in pending[:cfg['max_items']-len(picks)]:
+                if not competitor_slot_available(item, picks, cfg["max_competitor_items"]):
+                    rejected.add(item.identity)
+                    continue
                 if item.category == '学术' and sum(a.category == '学术' for a in picks) >= cfg.get('max_academic_items', 2):
                     rejected.add(item.identity)
                     continue

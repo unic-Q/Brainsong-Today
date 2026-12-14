@@ -194,6 +194,7 @@ class Article:
     source_excerpt: str = ""
     summary_version: str = ""
     event_type: str = 'ordinary'
+    competitor_event: str = ''
     product_name: str = ''
     product_url: str = ''
     source_kind: str = 'secondary'

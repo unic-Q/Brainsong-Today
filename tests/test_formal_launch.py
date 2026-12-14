@@ -128,15 +128,15 @@ def test_three_day_profile_is_active_and_reversible():
     assert cfg['max_academic_items'] == 2
 
 
-def test_preview_ignores_sent_history_without_changing_formal_state(tmp_path):
+def test_preview_reads_sent_history_without_changing_formal_state(tmp_path):
     state = State(tmp_path / 'state.db')
     news = item(50, age=0)
     policy = item(51, age=0)
     policy.category = '政策'
     state.mark([news, policy], DAY, 'sent')
     state.put('daily-delivery:' + str(DAY), 'sent')
-    preview = state.preview_without_delivery_history()
-    assert not preview.sent(news) and not preview.sent(policy)
+    preview = state.snapshot()
+    assert preview.sent(news) and preview.sent(policy)
     assert preview.get('daily-delivery:' + str(DAY)) == 'sent'
     preview.mark([item(52, age=0)], DAY, 'sent')
     preview.close()

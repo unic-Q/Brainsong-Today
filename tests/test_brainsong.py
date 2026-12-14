@@ -8,7 +8,7 @@ from brainsong.collect import from_search
 from brainsong.editor import apply_assessment, display_summary, merge, prepare, render, select, summarize
 from brainsong.model import Article, canonical
 from brainsong.pipeline import load, run
-from brainsong.provider import OfficialGLM, assess, CHAT, SEARCH
+from brainsong.provider import OfficialGLM, SearchBillingError, assess, CHAT, SEARCH
 from brainsong.state import State
 from repo_courier.feeds import business_score
 from repo_courier.matching import match_rule, match_rules
@@ -17,6 +17,30 @@ ROOT = Path(__file__).resolve().parents[1]
 DAY = date(2026, 9, 17)
 RULE = {"id": "耳机教育", "weight": 95, "groups": [["耳机", "headphones"], ["教育", "classroom"]],
         "purpose": "只看耳机与教育交叉应用", "direct": True}
+
+
+def test_search_billing_error_short_circuits_only_search():
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith("/web_search"):
+            return httpx.Response(429, json={"error": {"code": "1113"}})
+        return httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"ok": true}'}}],
+            "usage": {},
+        })
+
+    provider = OfficialGLM("test-key", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            provider.search("脑电耳机")
+        with pytest.raises(SearchBillingError):
+            provider.search("脑电模型")
+        assert provider.chat('只返回 JSON 对象 {"ok":true}', {}, max_tokens=32) == {"ok": True}
+        assert calls == ["/api/paas/v4/web_search", "/api/paas/v4/chat/completions"]
+    finally:
+        provider.client.close()
 
 
 def article(n=1, **kwargs):

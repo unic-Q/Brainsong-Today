@@ -328,8 +328,8 @@ def test_sent_events_outlive_three_day_candidate_window(tmp_path):
     state.record_sent_events([old], DAY)
     state.prune(DAY + timedelta(days=10), 3, drop_undated=True)
     assert len(state.recent_sent_events(DAY + timedelta(days=10), 60)) == 1
-    preview = state.preview_without_delivery_history()
-    assert preview.recent_sent_events(DAY + timedelta(days=10), 60) == []
+    preview = state.snapshot()
+    assert [a.identity for a in preview.recent_sent_events(DAY + timedelta(days=10), 60)] == [old.identity]
     preview.close()
     state.close()
 

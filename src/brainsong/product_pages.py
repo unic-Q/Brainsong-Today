@@ -41,6 +41,8 @@ def _official_domains(item, sources):
     domains = set()
     for source in sources:
         name = str(source.get('company', '')).casefold()
+        if source.get('type') in {'地方媒体', '政府官网', '应用商店', '垂直媒体', '财经媒体'}:
+            continue
         if name and company and (name in company or company in name):
             host = urlsplit(source.get('url', '')).hostname or ''
             if host:

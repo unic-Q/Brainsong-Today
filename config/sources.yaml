@@ -228,3 +228,140 @@
 - {id: miit-wap, name: 工信部·政务公开移动版, group: 政策资讯, url: 'https://wap.miit.gov.cn/zwgk/', kind: html, links: "a[href*='/art/']", category: 政策, enabled: true}
 - {id: chinaventure, name: 投中网, group: 融资来源, url: 'https://www.chinaventure.com.cn/', kind: html, links: "a[href*='/news/']", category: 行业, enabled: true}
 - {id: eastmoney, name: 东方财富·财经, group: 融资来源, url: 'https://finance.eastmoney.com/', kind: html, links: "a[href*='finance.eastmoney.com/a/']", category: 行业, enabled: true}
+
+- id: emotionhelper
+  name: 零唯一思官网
+  company: 零唯一思
+  url: https://emotionhelper.com/wp-json/wp/v2/posts?per_page=50&_fields=title,link,date,excerpt
+  kind: wordpress
+  type: 企业官网
+  category: 行业
+  enabled: true
+
+- id: omni-news
+  name: 全域智能官网动态
+  company: 全域智能
+  url: https://omni-intel.cn/
+  kind: html
+  links: 'a[href^="https://mp.weixin.qq.com/s/"]'
+  type: 企业官网
+  category: 行业
+  enabled: true
+
+- id: insidebrain-news
+  name: 岩思类脑新闻
+  company: 岩山科技
+  url: https://news.insidebrain.com/news/
+  kind: html
+  links: 'a[href^="https://news.insidebrain.com/news/"]'
+  type: 企业官网
+  category: 行业
+  enabled: true
+
+- id: frenz-news
+  name: FRENZ 官方博客
+  company: Earable Neuroscience
+  url: https://frenzband.com/pages/blogs
+  kind: html
+  links: 'a[href^="/blogs/knowledge/"]:not(:empty)'
+  type: 企业官网
+  category: 行业
+  enabled: true
+
+- id: flowtime-news
+  name: Flowtime 官方新闻
+  company: 回车科技
+  url: https://www.meetflowtime.com/blogs/news
+  kind: html
+  links: 'a[href^="/blogs/news/"]'
+  type: 企业官网
+  category: 行业
+  enabled: true
+
+- id: muse-blog
+  name: Muse 官方新闻列表
+  company: Muse
+  url: https://choosemuse.com/blogs/news
+  kind: html
+  links: 'a[href^="/blogs/news/"]:not([href*="/tagged/"])'
+  type: 企业官网
+  category: 行业
+  enabled: true
+
+- id: brainco-bciwiki
+  name: 脑机百科·强脑科技
+  company: BrainCo
+  url: https://bciwiki.com/source/强脑科技/
+  kind: html
+  links: 'a[href*="/item/"]'
+  type: 垂直媒体
+  category: 行业
+  enabled: true
+
+- id: rouling-pitchhub
+  name: 36氪项目库·柔灵科技
+  company: 柔灵科技
+  url: https://pitchhub.36kr.com/project/1678511003644934
+  kind: html
+  links: 'a[href*="36kr.com/p/"], a[href*="36kr.com/newsflashes/"]'
+  type: 财经媒体
+  category: 行业
+  enabled: true
+
+- id: brainco-official
+  name: 强脑科技中文新闻中心
+  company: BrainCo
+  url: https://www.brainco.cn/zh-CN/news/press-center
+  kind: brainco_news
+  type: 企业官网
+  category: 行业
+  enabled: true
+
+- id: neurodance-official
+  name: 神舞科技官方新闻
+  company: 神舞科技
+  url: https://www.neurodance.cn/
+  kind: neurodance_news
+  type: 企业官网
+  category: 行业
+  enabled: true
+
+- id: zsnews-neurodance
+  name: 中山网·神舞科技
+  company: 神舞科技
+  url: 'https://www.zsnews.cn/news/search/index.html?keywords=神舞科技'
+  kind: html
+  links: '.sc-t a[href*="/view/cateid/"]'
+  detail_context: true
+  type: 地方媒体
+  category: 行业
+  enabled: true
+
+- id: zhongshan-science
+  name: 中山市科技局·科技动态
+  company: 神舞科技
+  url: https://kj.zs.gov.cn/zwgk/kjdt/index.html
+  kind: html
+  links: 'a[href*="/content/post_"]'
+  type: 政府官网
+  category: 行业
+  enabled: true
+
+- id: rouling-official
+  name: 柔灵科技中文官网
+  company: 柔灵科技
+  url: https://www.flexolinkai.com/pc/pc-ch/index.html
+  kind: html
+  links: 'a[href^="https://mp.weixin.qq.com/s/"]'
+  type: 企业官网
+  category: 行业
+  enabled: true
+
+- id: rouling-app
+  name: App Store·小柔享睡
+  company: 柔灵科技
+  url: 'https://itunes.apple.com/lookup?id=6443616810&country=cn'
+  kind: app_store
+  type: 应用商店
+  category: 行业
+  enabled: true

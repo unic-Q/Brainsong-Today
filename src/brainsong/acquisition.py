@@ -21,7 +21,7 @@ EVENT = re.compile(r'发布|新品|研发|融资|收购|并购|任命|聘|更新
 def business_signal_tier(item, cfg):
     """Rank the article's business evidence, not its feed position or publisher."""
     text = item.title + ' ' + (item.source_summary or item.summary)[:2000] + ' ' + item.body[:1000]
-    if CORE.search(text):
+    if item.competitor_event or CORE.search(text):
         return 3
     if AUDIO.search(text) and TARGET_APPLICATION.search(text):
         return 2
