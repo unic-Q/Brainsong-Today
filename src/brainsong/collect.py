@@ -98,6 +98,12 @@ class Reader:
         self.last_host = {}
         self.observations = []
 
+    def known_blocked(self, url):
+        """Use only a robots policy already obtained during this run."""
+        parsed = urlsplit(url)
+        policy = self.robots.get(f"{parsed.scheme}://{parsed.netloc}")
+        return policy is not None and not policy.can_fetch("BrainsongToday", url)
+
     def arxiv_api(self, url):
         # Documented programmatic API, not a crawl of arxiv's web pages.
         # https://info.arxiv.org/help/api/user-manual.html
@@ -211,6 +217,8 @@ def metadata(item, html):
     # removing those elements from the article body.
     host = (urlsplit(item.url).hostname or '').lower()
     selectors = {
+        'www.zsnews.cn': '.floatL span',
+        'zsnews.cn': '.floatL span',
         'www.stcn.com': '.detail-info',
         'www.chinaventure.com.cn': '.releaseTime',
         'chinaventure.com.cn': '.releaseTime',
@@ -260,6 +268,8 @@ def from_search(rows, category="行业", domain=""):
     items = []
     for row in rows:
         url = canonical(str(row.get("link", "")))
+        if url.startswith("http://mp.weixin.qq.com/s?"):
+            url = "https:" + url[5:]
         host = urlsplit(url).hostname or ""
         if not url or dictionary_result(url) or (domain and host != domain and not host.endswith("." + domain)):
             continue
@@ -413,6 +423,51 @@ def arxiv_entries(raw, today, lookback_days, source):
     return result
 
 
+def company_news(raw, spec, reader):
+    kind = spec['kind']
+    soup = BeautifulSoup(raw, 'html.parser')
+    rows = []
+    if kind == 'brainco_news':
+        # The press centre sends its public list as JSON inside Next's page payload.
+        for script in soup.find_all('script'):
+            value = script.string or ''
+            if 'initialNewsList' not in value:
+                continue
+            start = value.find('[1,')
+            if start < 0:
+                continue
+            payload = json.JSONDecoder().raw_decode(value[start:])[0][1]
+            marker = '"initialNewsList":'
+            if marker not in payload:
+                continue
+            entries = json.JSONDecoder().raw_decode(payload.split(marker, 1)[1].lstrip())[0]
+            for entry in entries:
+                doc = entry.get('documentId')
+                if doc and re.fullmatch(r'[a-zA-Z0-9_-]+', doc):
+                    rows.append((entry['title'], urljoin(spec['url'], doc), entry['time'], ''))
+    else:
+        # Read the public news cards distributed with the official site.
+        # Parse JSON string literals as data; never execute site JavaScript.
+        script = soup.select_one('script[type="module"][src^="/assets/"]')
+        if script:
+            bundle = reader.get(urljoin(spec['url'], script['src']))
+            string = r'("(?:\\.|[^"\\])*")'
+            pattern = ','.join(key + ':' + string for key in ('title', 'content', 'time', 'url'))
+            for match in re.finditer(pattern, bundle):
+                try:
+                    title, summary, stamp, link = [
+                        json.loads(re.sub(r'\\x([0-9a-fA-F]{2})', r'\\u00\1', field))
+                        for field in match.groups()]
+                except json.JSONDecodeError:
+                    continue
+                if canonical(link) and date_text(stamp):
+                    rows.append((title, link, stamp, summary))
+    if not rows:
+        raise ValueError('企业官网未解析出新闻条目')
+    return [Article(title, link, date_text(stamp), spec['name'], summary, date_evidence='listing')
+            for title, link, stamp, summary in rows]
+
+
 def collect_source(spec, reader, today, rules, *, filter_relevance=True, lookback_days=30):
     kind = spec["kind"]
     url = spec["url"]
@@ -429,6 +484,29 @@ def collect_source(spec, reader, today, rules, *, filter_relevance=True, lookbac
         raw = reader.get("https://rss.arxiv.org/rss/q-bio.NC+cs.HC+eess.SP")
     if kind == 'arxiv':
         result = arxiv_entries(raw, today, lookback_days, spec['name'])
+        record_date_parse(reader, spec['id'], result)
+        return result
+    if kind in {'brainco_news', 'neurodance_news', 'app_store'}:
+        if kind == 'app_store':
+            result = []
+            for app in json.loads(raw)['results']:
+                version = app['version']
+                link = canonical(app['trackViewUrl'])
+                link += ('&' if '?' in link else '?') + urlencode({'version': version})
+                result.append(Article(f"{app['trackName']}发布新版 {version}", link,
+                                      date_text(app['currentVersionReleaseDate']), spec['name'],
+                                      app.get('releaseNotes', ''), date_evidence='api'))
+        else:
+            result = company_news(raw, spec, reader)
+        record_date_parse(reader, spec['id'], result)
+        return result
+    if kind == "wordpress":
+        result = []
+        for row in json.loads(raw):
+            title = BeautifulSoup(row['title']['rendered'], 'html.parser').get_text(' ', strip=True)
+            summary = BeautifulSoup(row['excerpt']['rendered'], 'html.parser').get_text(' ', strip=True)
+            result.append(Article(title, row['link'], date_text(row['date']), spec['name'],
+                                  summary, category=category, date_evidence='api'))
         record_date_parse(reader, spec['id'], result)
         return result
     if kind == "feed":
@@ -453,6 +531,18 @@ def collect_source(spec, reader, today, rules, *, filter_relevance=True, lookbac
     if kind != "html":
         return []
     result = parse_listing(raw, spec)
+    if spec.get('detail_context'):
+        for item in [a for a in result if not a.published or a.in_window(
+                today, {category: lookback_days})][:8]:
+            try:
+                metadata(item, reader.get(item.url))
+                page = ' '.join(item.body.split())
+                pos = page.find(spec['company'])
+                if pos >= 0:
+                    item.source_summary = item.summary = page[max(0, pos-40):pos+320]
+            except Exception as exc:
+                reader.observations.append({'source': spec['id'], 'stage': 'article_context',
+                                            'error': type(exc).__name__})
     record_date_parse(reader, spec['id'], result)
     if not filter_relevance:
         if spec['id'] == 'stcn':

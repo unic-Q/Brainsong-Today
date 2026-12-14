@@ -1,0 +1,117 @@
+"""Identify watchlist events from publisher text before candidate selection."""
+import re
+import unicodedata
+from functools import lru_cache
+from urllib.parse import urlsplit
+
+
+def brand_queries(company, cfg):
+    """Keep whole aliases within the provider's 70-character limit."""
+    names = cfg.get('competitor_search_names', {}).get(company, cfg['competitors'][company])
+    queries, query = [], ''
+    for name in dict.fromkeys(names):
+        term = f'"{name}"'
+        if len(term) > 70:
+            raise ValueError(f'竞品搜索词过长 {name}')
+        if query and len(query + ' OR ' + term) > 70:
+            queries.append(query)
+            query = ''
+        query = query + ' OR ' + term if query else term
+    if query:
+        queries.append(query)
+    return queries
+
+
+def competitor_queries(company, cfg, today):
+    queries = brand_queries(company, cfg)
+    supplement = cfg.get('competitor_supplement_queries', {}).get(company)
+    if supplement:
+        queries.append(supplement)
+    # Stagger publishers across brands so each run samples multiple outlets.
+    for group in cfg.get('competitor_press', []):
+        if company in group['terms'] and group['domains']:
+            offset = list(group['terms']).index(company)
+            domain = group['domains'][(today.toordinal() + offset) % len(group['domains'])]
+            queries.append(f"site:{domain} {group['terms'][company]}")
+    return list(dict.fromkeys(queries))
+
+
+@lru_cache(maxsize=256)
+def alias_pattern(names):
+    return re.compile(r'(?<![a-z0-9])(?:' + '|'.join(
+        re.escape(name) for name in names) + r')(?![a-z0-9])', re.I)
+
+
+def event_kind(text):
+    if re.search(r'融资融券|融资余额|融资买入|融资净偿还|融资净买入|融资盘|融资客|融资交易|融资偿还|融券余额|股价涨跌', text):
+        return ''
+    if re.search(r'融资|获投|基金投资|投资接手|投资入股|股权投资|战略投资|并购|收购|募资|完成.*轮投资|'
+                 r'\b(?:funding|financing|acquires?|acquired|acquisition|raised|raises|series [a-e])\b', text, re.I):
+        return '融资与并购'
+    release = re.search(r'发布|推出|开源|开放|升级|更新|首发|上线|release|launch|unveil|open.source|introduc|debuts?|rolls? out', text, re.I)
+    if re.search(r'训练.{0,24}模型|模型.{0,10}预训练|train(?:s|ed|ing)? .{0,40}model', text, re.I):
+        return '模型动态'
+    if release and re.search(r'模型|权重|\bmodels?\b|Omni-?EEG|Dcode\.AI|\bAxon\b', text, re.I):
+        return '模型动态'
+    if (re.search(r'新品|发货|预售|开售|定价|订阅|降价|新版|升级|推出|上市发售|正式上市|'
+                  r'launch|shipping|pre.order|pricing|rollout|new features|product update|now available', text, re.I)
+            or release and re.search(r'产品|耳机|头环|眼镜|设备|硬件|软件|平台|固件|功能|SDK|API|headband|headset|headphones?|firmware|device|app\b', text, re.I)):
+        return '产品动态'
+    if release or re.search(r'宣布|合作|签约|亮相|入选|试点|获批|落地|任命|获证|路演|参展|授权|'
+                            r'\bpartners? with|partnership|announc|approval|appoint|collaborat|licensing|clearance', text, re.I):
+        return '公司新闻'
+    return ''
+
+
+def low_signal_title(title):
+    return bool(re.search(
+        r'涨停|跌停|龙虎榜|股价|股市复盘|主力资金|概念股|逆势大涨|今日行情|个股点评|融资余额|'
+        r'安装教程|安装指南|环境搭建|搭建.{0,20}环境|从零搭建|使用教程|入门教程|'
+        r'how to (?:install|set up)|installation (?:guide|tutorial)|stock (?:price|rally)',
+        title, re.I))
+
+
+def competitor_event(item, cfg):
+    host = (urlsplit(item.url).hostname or '').lower().rstrip('.')
+    title = unicodedata.normalize('NFKC', item.title)
+    if low_signal_title(title):
+        return ''
+    evidence = item.source_summary or item.summary or (item.body if item.content_verified else '')
+    summary = unicodedata.normalize('NFKC', evidence[:1000])
+    # Prefer the headline over historical context and lists of rival products.
+    sentences = re.split(r'[。！？!?；;\n]|(?<=\.)\s+', summary)
+    for index, text in enumerate([title, *sentences]):
+        kind = event_kind(text)
+        if not kind:
+            continue
+        matches = []
+        for company, aliases in cfg.get('competitors', {}).items():
+            domain = cfg.get('competitor_domains', {}).get(company, '')
+            official = domain and (host == domain or host.endswith('.' + domain))
+            pattern = alias_pattern(tuple(aliases))
+            match = pattern.search(text)
+            # A headline may omit the subject identified at the start of the lead.
+            lead_subject = not index and pattern.match(summary.lstrip())
+            continuation = index == 1 and pattern.search(title) and re.match(
+                r'^(该公司|该企业|其|公司|今日|近日|宣布|发布|推出|完成|it |the company )', text.strip(), re.I)
+            if not (match or official or lead_subject or continuation):
+                continue
+            context = title + ' ' + (text if index else summary[:200])
+            if company == 'Muse' and not official and not re.search(
+                    r'InteraXon|Muse S Athena|脑电|EEG|neurofeedback|brain.sensing', context, re.I):
+                continue
+            if company == '岩山科技' and not re.search(
+                    r'岩思类脑|脑电|脑机|EEG|LumiMind|LumiSleep', context, re.I):
+                continue
+            if match and index and not official:
+                if re.search(r'(?:兼容|支持|适配|可配合|例如|如|compatible with|works with)\s*$',
+                             text[:match.start()], re.I):
+                    continue
+                # An unrelated action far away in a long snippet is weak evidence.
+                local = text[max(0, match.start()-100):match.end()+120]
+                if event_kind(local) != kind:
+                    continue
+            matches.append((0 if official else 1, match.start() if match else len(text), company))
+        if matches:
+            return f'竞品·{min(matches)[2]}·{kind}'
+    return ''

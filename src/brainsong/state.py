@@ -7,9 +7,14 @@ from pathlib import Path
 from .model import Article
 
 
+# Only validated editorial outputs. Never share sent flags, candidates or raw pages.
+REVIEW_KEYS = ('ai:', 'event-v1:', 'summary-v6:', 'headline-v1:', 'dedup:')
+
+
 class State:
     def __init__(self, path):
         self.progress = None
+        self.preview_reviews = None
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.executescript("""
@@ -52,23 +57,31 @@ class State:
         if check != "ok":
             raise RuntimeError("历史数据库损坏，停止推送")
 
-    def preview_without_delivery_history(self):
-        """Use a disposable snapshot so previews neither read nor change delivery history."""
+    def snapshot(self):
+        """Copy candidates and delivery history into a disposable database."""
         preview = State(":memory:")
         self.db.backup(preview.db)
-        with preview.db:
-            preview.db.execute('DELETE FROM delivered')
-            preview.db.execute('DELETE FROM policy_delivered')
-            preview.db.execute('DELETE FROM sent_events')
         return preview
 
     def get(self, key, default=None):
+        if self.preview_reviews is not None and key.startswith(REVIEW_KEYS):
+            try:
+                cached = self.preview_reviews.get(key)
+                if cached is not None:
+                    return cached
+            except (sqlite3.Error, ValueError):
+                self.preview_reviews = None
         row = self.db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
         return json.loads(row[0]) if row else default
 
     def put(self, key, value):
         self.db.execute("INSERT OR REPLACE INTO kv VALUES (?,?)", (key, json.dumps(value, ensure_ascii=False)))
         self.db.commit()
+        if self.preview_reviews is not None and key.startswith(REVIEW_KEYS) and not value.get('short_retry'):
+            try:
+                self.preview_reviews.put(key, value)
+            except sqlite3.Error:
+                self.preview_reviews = None
 
     def save(self, item):
         if self.deleted(item):
@@ -159,8 +172,12 @@ class State:
                 if not self.deleted(a := Article(**json.loads(r[0])))]
 
     def sent(self, item):
+        # Lead-only notifications must not suppress a later verified article.
+        aliases = item.aliases()
+        if item.summary_kind == 'wechat_title':
+            aliases = aliases + ['lead:' + k for k in aliases]
         return any(self.db.execute("SELECT 1 FROM delivered WHERE alias=? AND status IN ('sent','pending') UNION ALL SELECT 1 FROM policy_delivered WHERE alias=? AND status IN ('sent','pending')", (k, k)).fetchone()
-                   for k in item.aliases())
+                   for k in aliases)
 
     def delivery_due(self, today, interval):
         days = []
@@ -174,7 +191,8 @@ class State:
 
     def mark(self, items, today, status):
         self.db.executemany("INSERT OR REPLACE INTO delivered VALUES (?,?,?)",
-                            [(k, today.isoformat(), status) for a in items for k in a.aliases()])
+                            [(('lead:' if a.summary_kind == 'wechat_title' else '') + k, today.isoformat(), status)
+                             for a in items for k in a.aliases()])
         self.db.executemany("INSERT OR REPLACE INTO policy_delivered VALUES (?,?,?)",
                             [(k, today.isoformat(), status) for a in items if a.category == '政策' for k in a.aliases()])
         self.db.commit()
@@ -183,7 +201,8 @@ class State:
         with self.db:
             self.db.executemany('INSERT OR REPLACE INTO sent_events VALUES (?,?,?,?)',
                                 [(a.identity, today.isoformat(), a.category,
-                                  json.dumps(a.record(), ensure_ascii=False)) for a in items])
+                                  json.dumps(a.record(), ensure_ascii=False)) for a in items
+                                 if a.summary_kind != 'wechat_title'])
 
     def recent_sent_events(self, today, days=60):
         cutoff = (today-timedelta(days=days)).isoformat()

@@ -1,17 +1,44 @@
 import argparse
 import json
 import signal
+import sys
+import warnings
+from getpass import getpass, GetPassWarning
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .pipeline import load, run
+from .provider import OfficialGLM
+from .secrets import api_key, KeyConfigurationError, save_key
 from .state import State
+
+
+def prompt_key(*, persist=False):
+    if not sys.stdin or not sys.stdin.isatty():
+        return ""
+    if sys.platform == "win32":
+        # Windows NUL can pass isatty() but has no interactive console.
+        import ctypes
+        import msvcrt
+        mode = ctypes.c_ulong()
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
+        if not ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return ""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GetPassWarning)
+        try:
+            mode = "加密保存" if persist else "仅本次使用"
+            return getpass(f"请输入智谱 API Key（隐藏输入，{mode}）: ").strip()
+        except (EOFError, GetPassWarning):
+            return ""
 
 
 def main():
     parser = argparse.ArgumentParser(description="Brainsong Today 官方智谱每日简报")
     parser.add_argument("--root", default=".")
+    parser.add_argument("--setup-key", action="store_true", help="为当前 Windows 用户加密保存智谱密钥，不联网")
+    parser.add_argument("--check-api", action="store_true", help="各测试一次智谱搜索和模型接口，显示状态和业务码")
     parser.add_argument("--offline", action="store_true", help="只使用本地样例；不联网、不调用模型、不推送")
     parser.add_argument("--fixture", default="tests/fixtures/briefing.json")
     parser.add_argument("--no-ai", action="store_true", help="关闭模型筛选摘要；不关闭付费搜索")
@@ -30,6 +57,38 @@ def main():
         raise SystemExit(130)
     previous = {sig: signal.signal(sig, cancelled) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
+        if args.setup_key:
+            if len(sys.argv) != 2:
+                parser.error("--setup-key 请单独使用")
+            print("将加密保存或替换当前 Windows 用户的智谱密钥。环境变量优先。")
+            save_key(prompt_key(persist=True))
+            print("密钥已加密保存，未调用 API。")
+            return
+        if args.check_api:
+            cfg, _, _ = load(args.root)
+            key = api_key() or prompt_key()
+            if not key:
+                parser.error('需要智谱 API Key 才能测试')
+            provider = OfficialGLM(key, cfg['ai']['model'])
+            failed = False
+            try:
+                for name, probe in [
+                    ('search', lambda: provider.search('脑电耳机', recency='oneDay')),
+                    ('chat', lambda: provider.chat('只返回 JSON 对象 {"ok":true}', {}, max_tokens=1024)),
+                ]:
+                    try:
+                        probe()
+                        print(name, '成功', flush=True)
+                    except Exception as exc:
+                        failed = True
+                        detail = provider.diagnostics[-1] if provider.diagnostics else {}
+                        if detail.get('endpoint') == name:
+                            print(name, 'HTTP', detail['http'], '业务码', detail.get('code', '未提供'), flush=True)
+                        else:
+                            print(name, '失败', type(exc).__name__, flush=True)
+            finally:
+                provider.client.close()
+            raise SystemExit(int(failed))
         if args.clear_review_day:
             if args.send or args.offline or args.resume or args.cached_only or args.prune_only:
                 parser.error("--clear-review-day 不能与采集、发送或其他维护选项组合")
@@ -61,11 +120,15 @@ def main():
                               'remaining': after}, ensure_ascii=False))
             return
         result = run(args.root, today, offline=args.offline, no_ai=args.no_ai, send=args.send,
-                     fixture=Path(args.root) / args.fixture, state_path=args.state, resume=args.resume, cached_only=args.cached_only)
+                     fixture=Path(args.root) / args.fixture, state_path=args.state, resume=args.resume, cached_only=args.cached_only,
+                     key_prompt=prompt_key)
         print(json.dumps(result, ensure_ascii=False))
         if args.send and not result['sent']:
             print('未完成发送，请查看候选数量和发送记录；本次任务不标记成功。', flush=True)
             raise SystemExit(2)
+    except KeyConfigurationError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from None
     except Exception as exc:
         logs = Path(args.root) / "logs"
         logs.mkdir(parents=True, exist_ok=True)
@@ -80,3 +143,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+

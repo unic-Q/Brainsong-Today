@@ -55,6 +55,68 @@ operation_profiles:
     three_day: {lookback_days: 3, delivery_interval_days: 1, search_recency: oneWeek, strict_event_freshness: true, reject_aggregate_pages: true}
     daily_30d: {lookback_days: 30, delivery_interval_days: 1, search_recency: oneMonth, strict_event_freshness: false, reject_aggregate_pages: false}
 max_items: 7
+max_competitor_items: 3
+# 每家每天单独检索，别名同时用于新闻归属与公司配额。
+competitor_domains:
+  Neurable: neurable.com
+  EMOTIV: emotiv.com
+  Muse: choosemuse.com
+  回车科技: meetflowtime.com
+  Earable Neuroscience: frenzband.com
+  零唯一思: emotionhelper.com
+  岩山科技: insidebrain.com
+  BrainCo: brainco.cn
+  柔灵科技: flexolinkai.com
+  全域智能: omni-intel.cn
+  未来脑律: mybrainclos.com
+  脑韵科技: brainrhythm.cn
+  神舞科技: neurodance.cn
+# 没有静态新闻列表的官网和专题，通过竞品检索补充带日期的公告。
+competitor_supplement_queries:
+  未来脑律: 'site:mybrainclos.com/newsinfo BrainClos 未来脑律'
+  脑韵科技: 'site:brainrhythm.cn 脑韵 产品 发布'
+  全域智能: 'site:challenge.omni-intel.cn OmniEEG 赛事 公告'
+  岩山科技: 'site:insidebrain.com 岩思类脑 脑电模型 发布'
+  心可启境科技: '"心可启境" 东升杯 项目 路演'
+# 检索用短词，归属判定仍使用下方完整别名。
+competitor_search_names:
+  Muse: [InteraXon, Muse S Athena, Muse EEG, Muse headband]
+  岩山科技: [岩思类脑, 岩山科技脑机接口, LumiMind, LumiSleep]
+# 每家公司每天轮询一个指定域名，可将列表改为 [] 关闭。
+competitor_press:
+  - domains: [techcrunch.com, prnewswire.com, businesswire.com, globenewswire.com]
+    terms:
+      Neurable: Neurable
+      EMOTIV: EMOTIV EEG
+      Muse: InteraXon OR "Muse S Athena"
+      Earable Neuroscience: '"Earable Neuroscience" OR "FRENZ Brainband"'
+  - domains: [36kr.com, pedaily.cn, stcn.com, cls.cn, ithome.com]
+    terms:
+      BrainCo: 强脑科技
+      回车科技: 回车科技
+      柔灵科技: 柔灵科技
+      零唯一思: 零唯一思
+      全域智能: 全域智能 脑电
+      岩山科技: 岩思类脑 OR 岩山科技 脑机
+      未来脑律: 未来脑律
+      脑韵科技: 脑韵科技
+      神舞科技: 神舞科技
+      心可启境科技: 心可启境
+competitors:
+  Neurable: [Neurable]
+  EMOTIV: [EMOTIV, Dcode.AI, EMOTIV MN8, EMOTIV Axon]
+  BrainCo: [BrainCo, 强脑科技, 深海豚, Easleep]
+  Muse: [Muse, InteraXon, Muse S Athena]
+  回车科技: [回车科技, Entertech, FLOWTIME 心流时刻]
+  Earable Neuroscience: [Earable Neuroscience, FRENZ Brainband]
+  柔灵科技: [柔灵科技, 小柔享睡]
+  零唯一思: [零唯一思, 上海零唯一思科技有限公司]
+  全域智能: [全域智能, Omni-EEG, OmniEEG]
+  岩山科技: [岩山科技, 岩思类脑研究院, 岩思类脑, LumiMind, LumiSleep]
+  未来脑律: [未来脑律, BrainClos]
+  脑韵科技: [脑韵科技]
+  神舞科技: [神舞科技, NeuroDance]
+  心可启境科技: [心可启境科技, 心可启境]
 shortlist_items: 10
 max_academic_items: 2
 max_category_items: 3
@@ -96,6 +158,12 @@ scoring:
     ithome.com: [80, 80]
     pedaily.cn: [80, 75]
     junhe.com: [85, 60]
+    techcrunch.com: [80, 85]
+    cls.cn: [80, 80]
+    # 新闻稿仅表示发布方声明。
+    prnewswire.com: [65, 70]
+    businesswire.com: [65, 70]
+    globenewswire.com: [65, 70]
     bciwiki.com: [70, 50]
   freshness: [[1, 1.0], [3, 0.8], [7, 0.45], [14, 0.2], [30, 0.05]]
   company_aliases:
@@ -138,3 +206,21 @@ search_topics:
   政策: 政策 标准 监管
   眼镜可穿戴: 产品 应用
   学术: 研究
+# 仅在短周期日报仍有空位时，按缺失类别补充近七天公开报道。
+section_refill:
+  enabled: true
+  alternate_per_category: 1
+  max_candidates: 12
+  queries:
+    行业: ['脑电耳机 OR 脑电头环 产品 发布', '']
+    资本: ['脑机接口 OR 脑电 融资 新一轮 投资', '']
+    政策: ['脑机接口 神经数据 标准 政策', 'gov.cn']
+  academic_query: '(all:"EEG" OR all:"electroencephalography" OR all:"brain-computer interface") AND (all:"wearable" OR all:"emotion" OR all:"foundation model" OR all:"sleep")'
+# 原文核验只允许同一主体的明确别称，产品名不作为公司名的替代证据。
+verification_aliases:
+  BrainCo: [BrainCo, 强脑科技]
+  NeuroSky: [NeuroSky, 神念科技]
+  博睿康: [博睿康, Neuracle]
+  零唯一思: [零唯一思, 上海零唯一思科技有限公司]
+  神舞科技: [神舞科技, NeuroDance]
+  岩思类脑研究院: [岩思类脑, 岩思类脑研究院]
