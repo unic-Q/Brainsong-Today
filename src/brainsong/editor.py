@@ -1,13 +1,27 @@
 from __future__ import annotations
 
+import json
 import re
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
 from repo_courier.feeds import business_score
 from repo_courier.matching import contains, match_rules, normalize
+from .acquisition import brain_model_context
+from .search_log import candidate
 from .model import digest, title_key, dictionary_result, ranking_score, shortlist_score, company_keys, star_text, freshness_factor, canonical, effective_relevance
-from .provider import QualityError, assess
+from .provider import QualityError, assess, record_reuse
+
+
+# Major tech companies announcing brain models or brain interfaces are
+# industry events, not academic papers. A hard "学术" hint starves them
+# behind the two-item academic cap and the academic tail of the analysis
+# queue (Meta UBM/BPD missed this way on 2026-12-17).
+ENTERPRISE_SUBJECT = re.compile(
+    r'(?<![A-Za-z0-9])(?:Meta|Google|DeepMind|Apple|Microsoft|OpenAI|Amazon|'
+    r'Neuralink|Synchron|NVIDIA|Tesla|Samsung|Sony|OPPO|vivo)(?![A-Za-z0-9])'
+    r'|谷歌|苹果|微软|英伟达|特斯拉|三星|华为|小米|字节跳动|腾讯|阿里巴巴|百度')
+ENTERPRISE_ACTION = re.compile(r'发布|推出|开源|上线|亮相|发售|launch|release|open.?sourc|debut', re.I)
 
 
 def category_hint(item):
@@ -18,6 +32,16 @@ def category_hint(item):
         return "学术"
     if re.search(r"融资|并购|收购|天使轮|种子轮|[ABCDEF]轮|funding|raises|acquisition", text, re.I):
         return "资本"
+    # 企业主体（Meta/谷歌等海内外大厂）+ 发布动作 → 行业动态。必须在两个
+    # 学术分支之前判断：企业发布的脑科技新闻常含"解码/模型"等学术词，
+    # 且脑模型关键词可能只出现在正文而非标题/摘要（Meta BPD 漏检教训）。
+    if ENTERPRISE_SUBJECT.search(text) and ENTERPRISE_ACTION.search(text):
+        return "行业"
+    # 高校、研究院所或论文主体的脑模型内容归学术。
+    if brain_model_context(text):
+        return "学术"
+    # 发布/推出等动词不能单独区分主体：研究团队也会“发布论文”，
+    # 因此通用分支只认既有负向词，企业判定放在 brain_model_context 分支。
     if re.search(r'论文|研究团队|研究者|实验组|试验|准确率|解码|模型|dataset|decoding|accuracy|paper|study', text, re.I) and not re.search(r'融资|新品|SDK|产品发布|版本更新|release|launch|studio', text, re.I):
         return "学术"
     return "行业"
@@ -65,6 +89,7 @@ def merge(items):
         if existing is None:
             output.append(item)
             continue
+        candidate(item, 'merged', into=existing.identity)
         urls = {s["url"] for s in existing.sources}
         existing.sources.extend(s for s in item.sources if s["url"] not in urls)
         dates = [d for d in (existing.first_reported, existing.published, item.first_reported, item.published) if d]
@@ -90,17 +115,22 @@ def merge(items):
 
 def relevance_filter(items, provider, cfg, rules, state, today):
     # Cache includes profile and rule content: changing preferences invalidates scores.
-    import json
     profile = cfg['profile']
+    if cfg.get('competitors'):
+        profile += ' 重点竞品：' + '、'.join(cfg['competitors']) + '。关注有明确新增事实的产品、融资、公司合作与脑电模型发布。'
     if cfg.get('relevance_examples'):
-        profile += '\n用户最新相关性评分锚点（优先于通用偏好；不是已发生的新闻）：' + json.dumps(cfg['relevance_examples'], ensure_ascii=False)
-    signature = digest(json.dumps(["assessment-v7-undated-safety", profile, rules], ensure_ascii=False, sort_keys=True))
+        profile += '\n用户最新相关性评分锚点（优先于通用偏好；不是已发生的新闻）：' + json.dumps(cfg['relevance_examples'], ensure_ascii=False, separators=(',', ':'))
+    signature = digest(json.dumps(["assessment-v8", getattr(provider, "model", ""), profile, rules], ensure_ascii=False, sort_keys=True))
     pending = []
     for item in items:
-        evidence_hash = digest(item.title + item.date_evidence + (item.summary or item.body)[:700])
+        evidence_hash = digest(json.dumps([
+            item.title, item.date_evidence, item.published, item.first_reported, item.source,
+            (item.summary or item.body)[:700], [(r['id'], r['weight']) for r in item.matches]
+        ], ensure_ascii=False))
         cache_key = "ai:" + item.identity
         cached = state.get(cache_key)
         if cached and cached["signature"] == signature and cached["evidence"] == evidence_hash:
+            record_reuse(provider, 'assessment_articles')
             row = cached["row"]
             apply_assessment(item, row, cfg.get('scoring'), cfg.get('policy_scope'))
         else:
@@ -127,7 +157,7 @@ def relevance_filter(items, provider, cfg, rules, state, today):
                     continue
                 apply_assessment(item, rows[item.identity], cfg.get('scoring'), cfg.get('policy_scope'))
                 state.put(key, {"signature": signature, "evidence": evidence,
-                                "row": rows[item.identity], "day": today.isoformat()})
+                                "row": rows[item.identity], "day": today.isoformat(), "short_retry": bool(attempt)})
             # Retry only failures. Smaller batches and clipped INPUT evidence
             # avoid repeating the same oversized request or parsing broken JSON.
             if failed and attempt == 0:
@@ -180,7 +210,6 @@ def apply_assessment(item, row, scoring=None, policy_scope=None):
 
 def merge_event_reports(items, provider, state, today):
     """Conservative AI duplicate grouping, using only already-stored short evidence."""
-    import json
     rows = [a for a in items if a.category != '学术' and a.accepted]
     if len(rows) < 2:
         return items
@@ -188,10 +217,11 @@ def merge_event_reports(items, provider, state, today):
                 'date': '' if a.date_evidence == 'recent_first_seen' else a.published,
                 'first_seen': a.first_reported if a.date_evidence == 'recent_first_seen' else '',
                 'category': a.category, 'summary': a.summary[:240]} for i, a in enumerate(rows)]
-    key = 'dedup:' + digest(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    key = 'dedup:' + digest(json.dumps([getattr(provider, 'model', ''), payload], ensure_ascii=False, sort_keys=True))
     cached = state.get(key)
     try:
         if cached:
+            record_reuse(provider, 'dedup_hits')
             groups = cached['groups']
         else:
             result = provider.chat('识别同一事件的重复报道。仅合并有明确相同主体、同一次发布/同一标准/同一轮融资的报道；'
@@ -240,7 +270,11 @@ def merge_event_reports(items, provider, state, today):
         return items
 
 
-def select(items, state, today, cfg):
+def competitor_slot_available(item, chosen, limit=3):
+    return not item.competitor_event or sum(bool(a.competitor_event) for a in chosen) < limit
+
+
+def select(items, state, today, cfg, *, reserved=()):
     eligible = [a for a in items if a.accepted and
         (a.date_evidence != 'recent_first_seen' or a.category in {'行业', '资本'}) and a.in_window(
         today, cfg["windows"], cfg.get('strict_event_freshness', False)) and not state.sent(a)]
@@ -253,6 +287,8 @@ def select(items, state, today, cfg):
     category_cap = cfg.get('max_category_items', 3)
     def fits(item, chosen, relaxed=False):
         limit = min(category_cap, cfg.get('max_academic_items', 3)) if item.category == '学术' else category_cap
+        if not relaxed and not competitor_slot_available(item, chosen, cfg.get("max_competitor_items", 3)):
+            return False
         limit += int(relaxed)
         return (sum(a.category == item.category for a in chosen) < limit and
                 all(sum(key in company_keys(a, scoring) for a in chosen) < cfg.get('max_company_items', 2) + int(relaxed)
@@ -293,7 +329,7 @@ def select(items, state, today, cfg):
             result.append(chosen)
             remaining.remove(chosen)
         return result
-    picks = fill(shortlist, [])
+    picks = fill(shortlist, reserved)
     # Refill vacant slots only; old candidates cannot evict already selected news.
     picks = fill([a for a in eligible if a not in shortlist], picks)
     picks.sort(key=lambda a: (ranking_score(a,today,scoring), shortlist_score(a,today,scoring),a.identity),reverse=True)
@@ -308,6 +344,8 @@ def fill_link_only(picks, failed, state, today, cfg):
     for item in sorted(failed, key=lambda a: (ranking_score(a,today,scoring),shortlist_score(a,today,scoring),a.identity),reverse=True):
         if len(result) >= min(7,cfg['max_items']):
             break
+        if not competitor_slot_available(item, result, cfg.get("max_competitor_items", 3)):
+            continue
         if (item.identity in seen or not item.accepted or
                 (item.date_evidence == 'recent_first_seen' and item.category not in {'行业', '资本'}) or
                 item.relevance is None or effective_relevance(item, scoring) < 60
@@ -352,7 +390,8 @@ def usable_summary(text, title=""):
             and len(re.findall(r"[A-Za-z\u4e00-\u9fff]", text)) >= 8
             and text.casefold() not in {"doc", "pdf", "read more", "click here"}
             and not text.startswith('Abstract page for arXiv paper')
-            and not re.match(r"^[\d.+\-$]", text))
+            and (not re.match(r"^[\d.+\-$]", text)
+                 or bool(re.match(r"^20\d{2}(?:年\d{1,2}月\d{1,2}日|-\d{2}-\d{2})(?:[\s，,]|[\u4e00-\u9fff])", text))))
 
 
 def display_summary(text, title=""):
@@ -403,12 +442,14 @@ def summarize(item, provider, state, today):
     source_summary = item.source_summary if usable_summary(item.source_summary, item.title) else ""
     paragraphs = (item.body or item.source_excerpt).splitlines()
     evidence = source_summary[:6000] or "\n".join(paragraphs[:4] + [p for p in paragraphs[4:] if match_rules("", "", p, item.matches)])[:6000]
-    signature = digest(item.title + evidence + item.subject + item.date_evidence)
+    signature = digest(json.dumps([getattr(provider, 'model', ''), item.title, evidence, item.subject,
+                                   item.date_evidence, item.published, item.first_reported], ensure_ascii=False))
     cache_key = "summary-v6:" + item.identity
     cached = state.get(cache_key)
     if (cached and cached.get("evidence") == signature and
             display_summary(cached.get("summary", ""), item.title) and
             not claims_known_day(cached["summary"])):
+        record_reuse(provider, 'summary_hits')
         item.summary = cached["summary"]
         item.summary_kind = "ai"
         item.summary_version = version
@@ -463,9 +504,10 @@ def compact_title(item, provider, state, today):
     if len(item.title) <= 40:
         item.display_title = item.title
         return
-    key = "headline-v1:" + digest(item.title)
+    key = "headline-v1:" + digest(json.dumps([getattr(provider, 'model', ''), item.title, item.summary]))
     cached = state.get(key)
     if cached and cached.get("title"):
+        record_reuse(provider, 'headline_hits')
         item.display_title = cached["title"]
         return
     try:
@@ -488,14 +530,35 @@ def escape(text):
     return re.sub(r"([\\`*_\[\]<>])", r"\\\1", str(text)).replace("\n", " ")
 
 
-def render(items, today):
+def render(items, today, *, lookback_days=None):
     title = f"Brainsong Today | {today.isoformat()}"
     lines = [title, ""]
-    for n, item in enumerate(items[:7], 1):
+    visible = []
+    for item in items:
+        if competitor_slot_available(item, visible):
+            visible.append(item)
+        if len(visible) == 7:
+            break
+    for n, item in enumerate(visible, 1):
+        if item.summary_kind == 'wechat_title':
+            link = item.url.replace(')', '%29').replace('(', '%28')
+            lines += [f"**{n}. [{escape(item.category)}] {escape(item.title)}**",
+                      '推荐指数：' + star_text(item.recommendation_score if item.recommendation_score is not None else ranking_score(item, today)),
+                      f"{escape(item.source)} · {item.published[:10]} · 标题线索 · 事件日期未核实",
+                      f"[查看原文]({link})", ""]
+            continue
         tags = "／".join(escape(t) for t in item.tags[:3])
         flag = " · 探索" if item.exploration else ""
+        if lookback_days and not item.in_window(today, {item.category: lookback_days}, True):
+            if item.major_backfill:
+                flag += " · 重点补报"
+            else:
+                flag += " · 近7天补录" if item.in_window(today, {item.category: 7}, True) else " · 近30天补录"
+        if item.date_evidence == 'repository_created':
+            flag += " · 仓库创建日"
         names = list(dict.fromkeys(s["name"] for s in item.sources))
-        lines += [f"**{n}. [{item.category}] {escape(item.display_title or item.title)}**",
+        label = escape(item.competitor_event or item.category)
+        lines += [f"**{n}. [{label}] {escape(item.display_title or item.title)}**",
                   '推荐指数：' + star_text(item.recommendation_score if item.recommendation_score is not None else ranking_score(item, today)),
                   f"{item.event_date or ('近期' if item.date_evidence == 'recent_first_seen' else item.published[:10])} · {tags}{flag}"]
         if item.summary:

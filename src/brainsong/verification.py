@@ -4,13 +4,15 @@ No search call is made here.  An already-discovered alternate source may be
 opened when the primary page cannot be read, but search snippets are not
 silently treated as page text or as proof of a publication date.
 """
+import json
 import re
+import unicodedata
 from datetime import date, timedelta
 from urllib.parse import urlsplit
 
 from .collect import date_text, metadata
 from .model import Article, digest
-from .provider import QualityError
+from .provider import QualityError, record_reuse
 
 
 def _date_quote_matches(value, quote, publication_date=''):
@@ -18,8 +20,10 @@ def _date_quote_matches(value, quote, publication_date=''):
         day = date.fromisoformat(value)
     except ValueError:
         return False
-    if date_text(quote) == value:
-        return True
+    quote = unicodedata.normalize('NFKC', quote)
+    explicit = date_text(quote)
+    if explicit:
+        return explicit == value
     # Relative dates are evidence only when the page itself provides a dated
     # publication header. "近日" is too vague for a three-day briefing.
     try:
@@ -30,25 +34,122 @@ def _date_quote_matches(value, quote, publication_date=''):
         return True
     if published and re.search(r'昨天|昨日', quote) and day == published - timedelta(days=1):
         return True
-    patterns = (rf'{day.month}\s*月\s*{day.day}\s*日?',
+    patterns = (rf'(?<!\d)0?{day.month}\s*月\s*0?{day.day}(?!\d)\s*日?',
                 rf'(?<!\d){day.month:02d}[-/.]{day.day:02d}(?!\d)',
                 re.escape(value))
     return any(re.search(pattern, quote) for pattern in patterns)
 
 
-def inspect_event(item, provider, state=None, today=None):
+def _source_span(quote, text):
+    """Recover the original continuous quote, allowing only typographic differences."""
+    if not quote.strip():
+        return ''
+    if quote in text:
+        return quote
+
+    def fold(char):
+        if char.isspace() or char in '\u200b\ufeff':
+            return ''
+        return unicodedata.normalize('NFKC', char).translate(QUOTES)
+    key = ''.join(map(fold, quote))
+    if not key:
+        return ''
+    offsets, chars = [], []
+    for i, char in enumerate(text):
+        normalized = fold(char)
+        offsets.extend([i] * len(normalized))
+        chars.append(normalized)
+    pos = ''.join(chars).find(key)
+    if pos < 0:
+        return ''
+    span = text[offsets[pos]:offsets[pos + len(key) - 1] + 1]
+    # Line wrapping is common in Chinese. Never join two distinct numbers.
+    if re.findall(r'\d+', unicodedata.normalize('NFKC', span)) != re.findall(
+            r'\d+', unicodedata.normalize('NFKC', quote)):
+        return ''
+    return span
+
+
+QUOTES = str.maketrans({'“': '"', '”': '"', '‘': "'", '’': "'"})
+
+
+_TITLE_NOISE = re.compile(r'[\s，。、；：！？,.;:!?—…·（）()\[\]【】「」“”‘’\'"]+')
+
+
+def _focus_permalink(html, base_url, focus_title):
+    """Aggregate pages (channel listings, roundups) rotate their content daily.
+
+    When the chosen event is only one story on such a page, the item's "原文"
+    link must point to that story's own article anchor, not the rotating
+    listing URL (the 2026-12-17 cyol channel-page miss). Return the permalink
+    or an empty string when no distinct article link matches.
+    """
+    from difflib import SequenceMatcher
+    from urllib.parse import urljoin, urlsplit
+    from bs4 import BeautifulSoup
+    want = _TITLE_NOISE.sub('', focus_title)
+    if len(want) < 8:
+        return ''
+    try:
+        soup = BeautifulSoup(html, 'html.parser')
+    except Exception:
+        return ''
+    base_path = urlsplit(base_url).path.rstrip('/')
+    best, best_ratio = '', 0.0
+    for anchor in soup.select('a[href]'):
+        text = _TITLE_NOISE.sub('', anchor.get_text(' ', strip=True))
+        if len(text) < 8 or len(text) > 140:
+            continue
+        href = urljoin(base_url, anchor.get('href', '').strip())
+        parts = urlsplit(href)
+        if parts.scheme not in {'http', 'https'} or parts.path.rstrip('/') == base_path:
+            continue
+        if text == want:
+            ratio = 1.0
+        elif want in text or text in want:
+            ratio = 0.9
+        else:
+            ratio = SequenceMatcher(None, text, want).ratio()
+        if ratio > best_ratio:
+            best, best_ratio = href, ratio
+    return best if best_ratio >= 0.6 else ''
+
+
+def _source_subject(subject, item, aliases):
+    # Use the publisher's spelling. A configured alias must identify one company.
+    for text in (item.title, item.body[:12000]):
+        span = _source_span(subject, text)
+        if span and re.search(r'(?<![a-z0-9])' + re.escape(span) + r'(?![a-z0-9])', text, re.I):
+            return span
+    groups = [names for names in (aliases or {}).values()
+              if subject.casefold() in {n.casefold() for n in names}]
+    if len(groups) == 1:
+        for name in sorted(groups[0], key=len, reverse=True):
+            if len(name) < 2:
+                continue
+            match = re.search(r'(?<![a-z0-9])' + re.escape(name) + r'(?![a-z0-9])',
+                              item.title + '\n' + item.body[:12000], re.I)
+            if match:
+                return match[0]
+    return ''
+
+
+def inspect_event(item, provider, state=None, today=None, *, aliases=None):
     """One AI pass over the read page: verify the event, date and editorial focus."""
     body = item.body[:12000]
     # Search-result dates and first discovery are not dates printed by the page.
     publication_date = item.published if item.date_evidence in {'article_meta', 'article_visible'} else ''
-    cache_key = 'event-v1:' + digest(item.url + item.title + publication_date + body)
+    cache_key = 'event-v1:' + digest(json.dumps([
+        'brain-models', getattr(provider, 'model', ''), item.url, item.title, publication_date, item.source, body
+    ], ensure_ascii=False))
     cached = state.get(cache_key) if state is not None else None
     if cached is not None:
+        record_reuse(provider, 'event_hits')
         value = cached['result']
     else:
         value = provider.chat(
             '只核对已读取网页，不搜索、不猜测。我们关注消费级脑电/脑机、耳机眼镜形态、'
-            '教育睡眠情绪场景、脑电数据与模型，以及直接相关的投融资和中国政策。'
+            '教育睡眠情绪场景、脑电数据与模型、跨模态脑信号基础模型（如 Universal Brain Model），以及直接相关的投融资和中国政策。'
             'relevant只在原文主要事件与这些方向有真实业务关联时为true；'
             '不能因为泛AI、一般教育或正文顺带出现脑机二字就判相关。'
             '找出文章主体真正发生的事件日期，'
@@ -82,13 +183,18 @@ def inspect_event(item, provider, state=None, today=None):
     if not isinstance(subject, str) or not isinstance(category, str) or not isinstance(tags, list):
         raise QualityError('event_review_invalid')
     if event_date:
-        if (not quote or quote not in item.body
+        quote = _source_span(quote, body)
+        if (not quote
                 or not _date_quote_matches(event_date, quote, publication_date)):
             raise QualityError('event_date_unsubstantiated')
-    if focus and (len(focus) > 350 or focus not in item.body):
-        raise QualityError('roundup_focus_unsubstantiated')
-    if subject and (len(subject) > 80 or subject not in item.title + item.body):
-        raise QualityError('event_subject_unsubstantiated')
+    if focus:
+        focus = _source_span(focus, body) if len(focus) <= 350 else ''
+        if not focus or len(focus) > 350:
+            raise QualityError('roundup_focus_unsubstantiated')
+    if subject:
+        subject = _source_subject(subject, item, aliases) if len(subject) <= 80 else ''
+        if not subject or len(subject) > 80:
+            raise QualityError('event_subject_unsubstantiated')
     if category and category not in {'政策', '行业', '资本', '学术'}:
         raise QualityError('event_category_invalid')
     if len(tags) > 3 or any(not isinstance(tag, str) or len(tag) > 18 for tag in tags):
@@ -100,7 +206,13 @@ def inspect_event(item, provider, state=None, today=None):
             title, subject, category, supported_tags)
 
 
-def verify_finalist(item, reader, provider, state, today, *, offline=False):
+def verify_finalist(item, reader, provider, state, today, *, offline=False, aliases=None, failures=None):
+    def reject(stage, reason, code):
+        state.error(today, stage, reason)
+        if failures is not None:
+            failures.append(code)
+        return False
+
     if item.content_verified:
         return True
     if offline or item.date_evidence == 'arxiv_version':
@@ -111,7 +223,8 @@ def verify_finalist(item, reader, provider, state, today, *, offline=False):
     urls = list(dict.fromkeys([item.url] + [s.get('url', '') for s in item.sources]))
     # Earlier metadata enrichment may already have read this exact page.
     page = item if (item.body and item.date_evidence in
-                    {'article_meta', 'article_visible', 'recent_first_seen'}) else None
+                    {'article_meta', 'article_visible', 'recent_first_seen', 'repository_created'}) else None
+    page_html = ''
     for url in urls:
         if page is not None:
             break
@@ -125,12 +238,12 @@ def verify_finalist(item, reader, provider, state, today, *, offline=False):
             metadata(candidate, html)
             if candidate.body:
                 page = candidate
+                page_html = html
                 break
         except Exception as exc:
             state.error(today, '全文读取:' + (urlsplit(url).hostname or ''), exc)
     if page is None:
-        state.error(today, '全文核对', 'no_readable_page')
-        return False
+        return reject('全文核对', 'no_readable_page', 'unreadable')
     verified_summary = page.summary if page is not item or item.summary_kind != 'search' else ''
     item.body = page.body
     item.source_excerpt = page.body[:6000]
@@ -148,20 +261,22 @@ def verify_finalist(item, reader, provider, state, today, *, offline=False):
         item.url, item.source = page.url, page.source
     try:
         single, event_date, focus, focus_title, subject, category, tags = inspect_event(
-            item, provider, state, today)
+            item, provider, state, today, aliases=aliases)
     except Exception as exc:
-        state.error(today, '事件日期核对', exc)
-        return False
+        return reject('事件日期核对', exc, 'evidence_failed')
     if not single:
-        state.error(today, '事件日期核对', 'no_single_relevant_event')
-        return False
+        return reject('事件日期核对', 'no_single_relevant_event', 'irrelevant')
     roundup = r'weekly|roundup|周报|周刊|一周|\d{1,2}\.\d{1,2}\s*[-—]\s*\d{1,2}\.\d{1,2}'
     if re.search(roundup, item.title, re.I):
         # A collection can mix old and new events; its recent publication
         # date alone cannot establish the date of the chosen item.
         if not event_date or not focus:
-            state.error(today, '事件日期核对', 'roundup_event_not_located')
-            return False
+            return reject('事件日期核对', 'roundup_event_not_located', 'evidence_failed')
+    if item.date_evidence == 'repository_created':
+        # The event here is the creation of this specific, owner-verified repository.
+        # An unrelated date in the README must never refresh it.
+        event_date = item.published
+        focus_title = ''
     item.event_date = event_date
     if subject:
         item.subject = subject
@@ -175,5 +290,12 @@ def verify_finalist(item, reader, provider, state, today, *, offline=False):
         item.summary_kind = 'source'
         if focus_title:
             item.display_title = focus_title[:90]
+    # The chosen event differs from the page's own headline: the page is an
+    # aggregate (channel listing / roundup) whose content rotates daily.
+    # Point "原文" at the story's own article link when the page carries one.
+    if focus_title and page_html and focus_title.strip() != item.title.strip():
+        permalink = _focus_permalink(page_html, item.url, focus_title)
+        if permalink:
+            item.url = permalink
     item.content_verified = True
     return True

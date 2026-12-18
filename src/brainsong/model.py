@@ -194,6 +194,7 @@ class Article:
     source_excerpt: str = ""
     summary_version: str = ""
     event_type: str = 'ordinary'
+    competitor_event: str = ''
     product_name: str = ''
     product_url: str = ''
     source_kind: str = 'secondary'
@@ -209,6 +210,7 @@ class Article:
     source_authority: float | None = None
     source_recognition: float | None = None
     content_verified: bool = False
+    major_backfill: bool = False
 
     def __post_init__(self):
         self.url = canonical(self.url)

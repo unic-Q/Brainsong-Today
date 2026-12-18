@@ -27,7 +27,22 @@ rules:
   - - 脑电大模型
     - EEG大模型
     - EEG foundation model
-  purpose: 消费级脑电产品研发与商业决策相关技术、场景或产业信息
+    - 通用大脑模型
+    - 通用脑模型
+    - 大脑基础模型
+    - 脑基础模型
+    - 脑信号基础模型
+    - 神经基础模型
+    - 多模态脑信号模型
+    - Universal Brain Model
+    - Brain Perception Decoder
+    - 脑感知解码器
+    - 大脑感知解码器
+    - Brain Foundation Model
+    - Brain Activity Foundation Model
+    - Neural Foundation Model
+    - Foundation Model for Brain Signals
+  purpose: 可复用的脑电及跨模态脑信号基础模型，包括未在标题中写明 EEG 的研究
   topics:
   - 核心
   - 学术
@@ -930,3 +945,42 @@ rules:
   query: 睡眠脑电 融资
   exploration: false
   direct: false
+- id: r75-海外大厂脑科技
+  weight: 90
+  groups:
+  - - Neuralink
+    - Synchron
+    - Google DeepMind
+    - DeepMind
+    - Meta
+    - OpenAI
+    - Amazon
+    - NVIDIA
+    - Apple
+    - Microsoft
+    - Samsung
+    - Sony
+    - 谷歌
+    - 苹果
+    - 微软
+    - 英伟达
+    - 特斯拉
+    - 三星
+    - 华为
+    - 小米
+    - 字节跳动
+    - 腾讯
+    - 阿里巴巴
+    - 百度
+  - - 脑机
+    - 脑电
+    - 脑模型
+    - 神经接口
+    - 大脑
+    - BCI
+    - EEG
+  purpose: 海外科技大厂的脑科学、脑机接口产品与研究动态，海内外消息都需要监测
+  topics: [核心]
+  query: Neuralink OR Synchron OR DeepMind 脑机接口
+  exploration: false
+  direct: true

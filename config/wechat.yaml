@@ -1,3 +1,13 @@
 # Known public article URLs only. Search-discovered WeChat URLs use the same parser.
 # No mptext key, login cookies or account-history API.
 article_urls: []
+# 与公众号全文采集开关独立。只使用搜索获取的带账号标识、发布时间的原始文章链接。
+title_leads:
+  enabled: true
+  max_items: 2
+  min_priority: 85
+  # 采用 config/config.yaml 中已有的公众号 ID。账号名相同但 ID 不符时不采信。
+  accounts:
+    MzA3MzI4MjgzMw==: 机器之心
+    MzIzNjc1NzUzMw==: 量子位
+    MzI3MTA0MTk1MA==: 新智元

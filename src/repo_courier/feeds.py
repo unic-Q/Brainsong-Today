@@ -406,6 +406,7 @@ def parse_feed(
     content_token_limit: int = 1000,
     token_encoding: str = "cl100k_base",
     profile: ProfileConfig | None = None,
+    observe: Callable[..., None] | None = None,
 ) -> list[FeedEntry]:
     return parse_feed_chunks(
         [content.encode("utf-8")],
@@ -414,6 +415,7 @@ def parse_feed(
         content_token_limit,
         token_encoding,
         profile,
+        observe,
     )
 
 
@@ -424,6 +426,7 @@ def parse_feed_chunks(
     content_token_limit: int = 1000,
     token_encoding: str = "cl100k_base",
     profile: ProfileConfig | None = None,
+    observe: Callable[..., None] | None = None,
 ) -> list[FeedEntry]:
     parser = ET.XMLPullParser(events=("end",))
     encoding = tiktoken.get_encoding(token_encoding)
@@ -436,6 +439,12 @@ def parse_feed_chunks(
             # Publication date wins even when <updated> appears first in Atom.
             published_at = next((parsed for name in ("pubDate", "published", "date", "updated")
                                  if (parsed := _parse_datetime(_first_text(node, {name}))) is not None), None)
+            if observe is not None:
+                observe(title=_first_text(node, {"title"}), link=_entry_url(node),
+                        publish_date=_first_text(node, {"pubDate", "published", "date", "updated"}),
+                        content=_clean_html(_first_text(node, {"description", "summary"})),
+                        reason=("invalid_date" if published_at is None else
+                                "in_window" if window.contains(published_at) else "outside_window"))
             if published_at is not None and window.contains(published_at):
                 entry = _parse_entry(node, published_at, encoding, content_token_limit)
                 if entry.title and entry.url:
