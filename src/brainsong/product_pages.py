@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 
 from .model import canonical, digest
+from .search_log import web_search
 
 NON_OFFICIAL_HOSTS = {
     'ithome.com', '36kr.com', 'stcn.com', 'pedaily.cn', 'bciwiki.com',
@@ -179,7 +180,7 @@ def enrich_product_pages(items, sources, provider, reader, state, today, *, offl
                 item.product_url = url
             continue
         try:
-            rows = provider.search(f'{company} {item.product_name} 官方 产品页', recency='')
+            rows = web_search(provider, f'{company} {item.product_name} 官方 产品页', recency='', topic='产品页')
             checked = 0
             for row in rows:
                 url = canonical(str(row.get('link', '')))

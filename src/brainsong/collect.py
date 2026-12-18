@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 
 from repo_courier.feeds import BEIJING, SearchWindow, parse_feed
 from .model import Article, canonical, dictionary_result
+from .search_log import candidate, log, request
 
 
 def date_text(text):
@@ -91,8 +92,10 @@ def public_url(url):
 
 class Reader:
     def __init__(self):
+        # Keep the product identity but stay compatible with sites whose
+        # gateways drop unknown non-browser user agents outright.
         self.client = httpx.Client(timeout=20, follow_redirects=False, trust_env=False,
-                                   headers={"User-Agent": "BrainsongToday/1.0"})
+                                   headers={"User-Agent": "Mozilla/5.0 (compatible; BrainsongToday/1.0)"})
         self.robots = {}
         self.last_arxiv = 0.0
         self.last_host = {}
@@ -257,8 +260,12 @@ def collect_wechat(root, reader, today):
     result = []
     for url in list(dict.fromkeys(config.get("article_urls", [])))[:20]:
         try:
-            validate_url(url)
-            result.append(parse_article(url, reader.get(url)))
+            with request('wechat', url=url) as stats:
+                validate_url(url)
+                item = parse_article(url, reader.get(url))
+                candidate(item, 'parsed', summary=item.summary)
+                result.append(item)
+                stats['results'] = 1
         except Exception as exc:
             reader.observations.append({"source": "wechat", "stage": "known_link", "error": type(exc).__name__})
     return result
@@ -267,13 +274,20 @@ def collect_wechat(root, reader, today):
 def from_search(rows, category="行业", domain=""):
     items = []
     for row in rows:
-        url = canonical(str(row.get("link", "")))
+        if not isinstance(row, dict):
+            continue
+        try:
+            url = canonical(str(row.get("link", "")))
+        except ValueError:
+            url = ""
         if url.startswith("http://mp.weixin.qq.com/s?"):
             url = "https:" + url[5:]
         host = urlsplit(url).hostname or ""
-        if not url or dictionary_result(url) or (domain and host != domain and not host.endswith("." + domain)):
-            continue
-        if not row.get("title"):
+        reason = ('invalid_url' if not url else 'dictionary' if dictionary_result(url) else
+                  'domain_mismatch' if domain and host != domain and not host.endswith("." + domain) else
+                  'missing_title' if not row.get("title") else '')
+        if reason:
+            log('discard', reason=reason, link=row.get('link'), title=row.get('title'))
             continue
         published = date_text(row.get('publish_date', ''))
         evidence = 'search' if published else ''
@@ -284,12 +298,13 @@ def from_search(rows, category="行业", domain=""):
         items.append(Article(str(row["title"])[:250], url, published,
                              str(row.get("media") or host), str(row.get("content", ""))[:2000],
                              category=category, summary_kind="search", date_evidence=evidence))
+        candidate(items[-1], 'parsed', link=row.get("link"))
     return items
 
 
 def bing_news(query, reader, today, category="行业", domain="", lookback_days=30):
     terms = (f"site:{domain} " if domain else "") + query
-    spec = {"id": "bing-news", "name": "Bing新闻", "kind": "feed", "category": category,
+    spec = {"id": "bing-news", "query": terms, "name": "Bing新闻", "kind": "feed", "category": category,
             "url": "https://www.bing.com/news/search?" + urlencode({"q": terms, "format": "rss", "setlang": "zh-cn"})}
     rows = collect_source(spec, reader, today, [], lookback_days=lookback_days)
     output = []
@@ -301,12 +316,15 @@ def bing_news(query, reader, today, category="行业", domain="", lookback_days=
             item.url = canonical(target)
         host = urlsplit(item.url).hostname or ""
         if not item.url or host in {"www.bing.com", "bing.com"}:
+            candidate(item, "invalid_bing_target")
             continue
         if domain and host != domain and not host.endswith("." + domain):
+            candidate(item, "domain_mismatch")
             continue
         item.source = host
         item.sources = [{"name": host, "url": item.url, "origin": ""}]
         item.summary_kind = "search"
+        candidate(item, "bing_resolved")
         output.append(item)
     return output
 
@@ -325,10 +343,12 @@ def parse_listing(raw, spec):
     for link in soup.select(selector):
         href = canonical(urljoin(spec["url"], link.get("href", "")))
         if spec['id'] in {'eastmoney', 'chinaventure'} and not url_date(href):
+            log('discard', reason='missing_url_date', link=href, title=link.get_text(' ', strip=True))
             continue
         heading = link.select_one("h1,h2,h3,h4,h5,h6,[class*='_h3'],[class*='post-title']")
         title = heading.get_text(" ", strip=True) if heading else link.get("title") or link.get_text(" ", strip=True)
         if not href or href == canonical(spec["url"]) or not 8 <= len(title) <= 300:
+            log("discard", reason="invalid_listing", title=title, link=href)
             continue
         card = link
         for parent in list(link.parents)[:5]:
@@ -365,6 +385,7 @@ def parse_listing(raw, spec):
                 summary = summary_node.get_text(' ', strip=True)[:2000]
         item = Article(title, href, published, spec["name"], summary,
                        category=spec.get("category", "行业"), date_evidence=evidence)
+        candidate(item, 'listing', summary=summary, duplicate=href in result, beyond_limit=len(result) >= 100)
         previous = result.get(href)
         if previous:
             previous.published = previous.published or published
@@ -395,25 +416,32 @@ def arxiv_entries(raw, today, lookback_days, source):
     for entry in root.findall(atom + 'entry'):
         first_raw = entry.findtext(atom + 'published', default='')
         revised_raw = entry.findtext(atom + 'updated', default='')
+        raw_id = entry.findtext(atom + 'id', default='').strip()
+        log('result', link=raw_id, title=entry.findtext(atom + 'title'), publish_date=first_raw,
+            updated=revised_raw, content=entry.findtext(atom + 'summary'))
         try:
             first = datetime.fromisoformat(first_raw.replace('Z', '+00:00'))
             revised = datetime.fromisoformat(revised_raw.replace('Z', '+00:00'))
             if first.tzinfo is None or revised.tzinfo is None or revised < first:
+                log('discard', reason='invalid_date', link=raw_id)
                 continue
             first_day = first.astimezone(timezone.utc).date()
             revised_day = revised.astimezone(timezone.utc).date()
         except ValueError:
+            log('discard', reason='invalid_date', link=raw_id)
             continue
         if not start <= revised_day <= today:
+            log('discard', reason='outside_window', link=raw_id)
             continue
-        raw_id = entry.findtext(atom + 'id', default='').strip()
         match = re.fullmatch(r'https?://(?:www\.)?arxiv\.org/abs/([^/?#]+?)(v\d+)?', raw_id)
         if not match:
+            log('discard', reason='invalid_arxiv_url', link=raw_id)
             continue
         url = 'https://arxiv.org/abs/' + match[1]
         title = re.sub(r'\s+', ' ', entry.findtext(atom + 'title', default='')).strip()
         summary = re.sub(r'\s+', ' ', entry.findtext(atom + 'summary', default='')).strip()
         if not title or not summary:
+            log('discard', reason='missing_title_or_summary', link=raw_id)
             continue
         result.append(Article(title, url, revised_day.isoformat(), source, summary,
                               category='学术', date_evidence='arxiv_version',
@@ -468,7 +496,70 @@ def company_news(raw, spec, reader):
             for title, link, stamp, summary in rows]
 
 
+REPOSITORY_KINDS = {'github_org', 'hf_models'}
+
+
+def repository_entries(raw, spec, today, days, reader):
+    """Only original public projects in an explicitly configured namespace."""
+    rows = json.loads(raw)
+    if not isinstance(rows, list):
+        raise ValueError('repository_list_invalid')
+    github = spec['kind'] == 'github_org'
+    platform = 'github.com' if github else 'huggingface.co'
+    result = []
+    reads = 0
+    for row in rows:
+        key = row.get('full_name' if github else 'id') or ''
+        created = row.get('created_at' if github else 'createdAt') or ''
+        description = row.get('description') or ' '.join(row.get('tags') or [])
+        log('result', title=key, publish_date=created, content=description)
+        if (not re.fullmatch(r'[a-zA-Z0-9_.-]+/[a-zA-Z0-9_][a-zA-Z0-9_.-]*', key)
+                or key.split('/')[0].casefold() != spec['owner'].casefold()
+                or row.get('private') or row.get('fork') or row.get('archived')):
+            continue
+        try:
+            age = (today - date.fromisoformat(created[:10])).days
+        except ValueError:
+            continue
+        name = re.sub('[-_]+', ' ', key.split('/')[1])
+        if not 0 <= age < days or not re.search(
+                r'\b(?:eeg|ieeg|ecog|bci|neuroai|neural decoding|brain(?:s)?)\b|脑电|脑模型|脑机',
+                name + ' ' + description, re.I):
+            continue
+        if reads >= 3:
+            log('deferred', title=key, reason='readme_budget')
+            continue
+        reads += 1
+        doc = (f'https://raw.githubusercontent.com/{key}/HEAD/README.md' if github
+               else f'https://huggingface.co/{key}/raw/main/README.md')
+        try:
+            with request('readme', source=spec['id'], url=doc):
+                body = reader.get(doc).strip()
+                if len(body) < 100 or body.lower().startswith(('<!doctype html', '<html')):
+                    raise ValueError('missing_readme')
+        except Exception as exc:
+            reader.observations.append(dict(source=spec['id'], stage='readme', error=type(exc).__name__))
+            continue
+        title = f"{spec['name']} 新建{'代码' if github else '模型'}仓库 {name}"
+        # Creation is evidence of a repository event only, not a product launch date.
+        evidence = f"{title}。仓库创建日期为 {created[:10]}。{description}\n{body[:11500]}"
+        result.append(Article(title, f'https://{platform}/{key}', created[:10], spec['name'],
+                              evidence[:900], evidence, date_evidence='repository_created',
+                              source_kind='original'))
+    return result
+
+
 def collect_source(spec, reader, today, rules, *, filter_relevance=True, lookback_days=30):
+    with request(spec["kind"], source=spec["id"], url=spec["url"], query=spec.get("query", ""),
+                 lookback_days=lookback_days, filter_relevance=filter_relevance) as stats:
+        result = _collect_source(spec, reader, today, rules, filter_relevance, lookback_days)
+        stats['results'] = len(result)
+        for item in result:
+            candidate(item, 'parsed', summary=item.summary)
+        return result
+
+
+def _collect_source(spec, reader, today, rules, filter_relevance, lookback_days):
     kind = spec["kind"]
     url = spec["url"]
     category = spec.get("category", "行业")
@@ -476,12 +567,26 @@ def collect_source(spec, reader, today, rules, *, filter_relevance=True, lookbac
         query = spec.get("query", '(cat:q-bio.NC OR cat:cs.HC OR cat:eess.SP OR cat:cs.LG) AND (all:"EEG" OR all:"ear-EEG" OR all:"brain-computer interface")')
         url += "?" + urlencode({"search_query": query, "sortBy": "lastUpdatedDate", "sortOrder": "descending", "max_results": 80})
     try:
+        if kind == 'arxiv':
+            log('arxiv_api', query=query, url=url, max_results=80)
         raw = reader.arxiv_api(url) if kind == "arxiv" else reader.get(url)
     except Exception as exc:
         if kind != "arxiv":
             raise
-        reader.observations.append({"source": spec["id"], "stage": "arxiv_api", "error": str(exc), "fallback": True})
-        raw = reader.get("https://rss.arxiv.org/rss/q-bio.NC+cs.HC+eess.SP")
+        reader.observations.append({"source": spec["id"], "stage": "arxiv_api", "error": type(exc).__name__, "fallback": True})
+        fallback = "https://rss.arxiv.org/rss/q-bio.NC+cs.HC+eess.SP"
+        log('fallback', url=fallback, error=type(exc).__name__,
+            http=getattr(getattr(exc, 'response', None), 'status_code', None))
+        raw = reader.get(fallback)
+        # RSS dates cannot replace Atom submission and version evidence.
+        for node in ET.fromstring(raw).iter('item'):
+            log('result', title=node.findtext('title'), link=node.findtext('link'),
+                publish_date=node.findtext('pubDate'), content=node.findtext('description'),
+                reason='unverified_arxiv')
+    if kind in REPOSITORY_KINDS:
+        result = repository_entries(raw, spec, today, lookback_days, reader)
+        record_date_parse(reader, spec['id'], result)
+        return result
     if kind == 'arxiv':
         result = arxiv_entries(raw, today, lookback_days, spec['name'])
         record_date_parse(reader, spec['id'], result)
@@ -510,11 +615,17 @@ def collect_source(spec, reader, today, rules, *, filter_relevance=True, lookbac
         record_date_parse(reader, spec['id'], result)
         return result
     if kind == "feed":
+        # A feed endpoint must answer with XML. An HTML page means the feed is
+        # gone or a bot challenge was served; fail clearly instead of a ParseError.
+        stripped = raw.lstrip("\ufeff \t\r\n")
+        if not stripped.startswith(("<?xml", "<rss", "<feed", "<rdf")):
+            raise ValueError("信源返回网页而非RSS/XML（端点失效或被拦截）")
         # A three-day window means today plus the two preceding calendar days.
         start = today-timedelta(days=max(0, lookback_days-1))
         window = SearchWindow(datetime.combine(start, datetime.min.time(), BEIJING),
                               datetime.combine(today, datetime.max.time(), BEIJING))
-        entries = parse_feed(raw, window, limit=100, content_token_limit=6000)
+        entries = parse_feed(raw, window, limit=100, content_token_limit=6000,
+                             observe=lambda **row: log('result', **row))
         result = [Article(e.title, e.url, e.published_at.astimezone(BEIJING).date().isoformat(),
                           spec["name"], e.summary, e.content, category=category, date_evidence='feed') for e in entries]
         record_date_parse(reader, spec['id'], result)
@@ -569,6 +680,6 @@ def collect_source(spec, reader, today, rules, *, filter_relevance=True, lookbac
             try:
                 metadata(item, reader.get(item.url))
             except Exception as exc:
-                reader.observations.append({"source": spec["id"], "url": item.url, "stage": "metadata", "error": str(exc)})
+                reader.observations.append({"source": spec["id"], "url": item.url, "stage": "metadata", "error": type(exc).__name__})
     candidates.sort(key=lambda a: max((r["weight"] for r in match_rules(a.title, a.summary, a.body, rules)), default=0), reverse=True)
     return candidates[:40]

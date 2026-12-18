@@ -66,6 +66,7 @@ def event_kind(text):
 def low_signal_title(title):
     return bool(re.search(
         r'涨停|跌停|龙虎榜|股价|股市复盘|主力资金|概念股|逆势大涨|今日行情|个股点评|融资余额|'
+        r'财经早报|财经早餐|盘前情报|盘前必读|实时行情|要闻盘点|资讯\d{2,4}月\d{1,2}日|'
         r'安装教程|安装指南|环境搭建|搭建.{0,20}环境|从零搭建|使用教程|入门教程|'
         r'how to (?:install|set up)|installation (?:guide|tutorial)|stock (?:price|rally)',
         title, re.I))

@@ -7,8 +7,21 @@ from urllib.parse import urlsplit
 
 from repo_courier.feeds import business_score
 from repo_courier.matching import contains, match_rules, normalize
+from .acquisition import brain_model_context
+from .search_log import candidate
 from .model import digest, title_key, dictionary_result, ranking_score, shortlist_score, company_keys, star_text, freshness_factor, canonical, effective_relevance
 from .provider import QualityError, assess, record_reuse
+
+
+# Major tech companies announcing brain models or brain interfaces are
+# industry events, not academic papers. A hard "学术" hint starves them
+# behind the two-item academic cap and the academic tail of the analysis
+# queue (Meta UBM/BPD missed this way on 2026-12-17).
+ENTERPRISE_SUBJECT = re.compile(
+    r'(?<![A-Za-z0-9])(?:Meta|Google|DeepMind|Apple|Microsoft|OpenAI|Amazon|'
+    r'Neuralink|Synchron|NVIDIA|Tesla|Samsung|Sony|OPPO|vivo)(?![A-Za-z0-9])'
+    r'|谷歌|苹果|微软|英伟达|特斯拉|三星|华为|小米|字节跳动|腾讯|阿里巴巴|百度')
+ENTERPRISE_ACTION = re.compile(r'发布|推出|开源|上线|亮相|发售|launch|release|open.?sourc|debut', re.I)
 
 
 def category_hint(item):
@@ -19,6 +32,16 @@ def category_hint(item):
         return "学术"
     if re.search(r"融资|并购|收购|天使轮|种子轮|[ABCDEF]轮|funding|raises|acquisition", text, re.I):
         return "资本"
+    # 企业主体（Meta/谷歌等海内外大厂）+ 发布动作 → 行业动态。必须在两个
+    # 学术分支之前判断：企业发布的脑科技新闻常含"解码/模型"等学术词，
+    # 且脑模型关键词可能只出现在正文而非标题/摘要（Meta BPD 漏检教训）。
+    if ENTERPRISE_SUBJECT.search(text) and ENTERPRISE_ACTION.search(text):
+        return "行业"
+    # 高校、研究院所或论文主体的脑模型内容归学术。
+    if brain_model_context(text):
+        return "学术"
+    # 发布/推出等动词不能单独区分主体：研究团队也会“发布论文”，
+    # 因此通用分支只认既有负向词，企业判定放在 brain_model_context 分支。
     if re.search(r'论文|研究团队|研究者|实验组|试验|准确率|解码|模型|dataset|decoding|accuracy|paper|study', text, re.I) and not re.search(r'融资|新品|SDK|产品发布|版本更新|release|launch|studio', text, re.I):
         return "学术"
     return "行业"
@@ -66,6 +89,7 @@ def merge(items):
         if existing is None:
             output.append(item)
             continue
+        candidate(item, 'merged', into=existing.identity)
         urls = {s["url"] for s in existing.sources}
         existing.sources.extend(s for s in item.sources if s["url"] not in urls)
         dates = [d for d in (existing.first_reported, existing.published, item.first_reported, item.published) if d]
@@ -366,7 +390,8 @@ def usable_summary(text, title=""):
             and len(re.findall(r"[A-Za-z\u4e00-\u9fff]", text)) >= 8
             and text.casefold() not in {"doc", "pdf", "read more", "click here"}
             and not text.startswith('Abstract page for arXiv paper')
-            and not re.match(r"^[\d.+\-$]", text))
+            and (not re.match(r"^[\d.+\-$]", text)
+                 or bool(re.match(r"^20\d{2}(?:年\d{1,2}月\d{1,2}日|-\d{2}-\d{2})(?:[\s，,]|[\u4e00-\u9fff])", text))))
 
 
 def display_summary(text, title=""):
@@ -524,7 +549,12 @@ def render(items, today, *, lookback_days=None):
         tags = "／".join(escape(t) for t in item.tags[:3])
         flag = " · 探索" if item.exploration else ""
         if lookback_days and not item.in_window(today, {item.category: lookback_days}, True):
-            flag += " · 近7天补录" if item.in_window(today, {item.category: 7}, True) else " · 近30天补录"
+            if item.major_backfill:
+                flag += " · 重点补报"
+            else:
+                flag += " · 近7天补录" if item.in_window(today, {item.category: 7}, True) else " · 近30天补录"
+        if item.date_evidence == 'repository_created':
+            flag += " · 仓库创建日"
         names = list(dict.fromkeys(s["name"] for s in item.sources))
         label = escape(item.competitor_event or item.category)
         lines += [f"**{n}. [{label}] {escape(item.display_title or item.title)}**",

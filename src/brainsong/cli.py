@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from .pipeline import load, run
 from .provider import OfficialGLM
+from .search_log import session, web_search
 from .secrets import api_key, KeyConfigurationError, save_key
 from .state import State
 
@@ -71,9 +72,14 @@ def main():
                 parser.error('需要智谱 API Key 才能测试')
             provider = OfficialGLM(key, cfg['ai']['model'])
             failed = False
+
+            def check_search():
+                with session(Path(args.root), today, key, check_api=True):
+                    return web_search(provider, '脑电耳机', recency='oneDay', topic='接口测试')
+
             try:
                 for name, probe in [
-                    ('search', lambda: provider.search('脑电耳机', recency='oneDay')),
+                    ('search', check_search),
                     ('chat', lambda: provider.chat('只返回 JSON 对象 {"ok":true}', {}, max_tokens=1024)),
                 ]:
                     try:

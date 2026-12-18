@@ -120,7 +120,39 @@ BCIwiki使用其公开RSS，列为优先采集的垂直信源；重要来源并�
 
 默认每轮至多增加 7 次付费搜索，分栏补搜最多分析 12 篇候选，每个缺失类别最多补 1 条。12 篇是候选上限，模型核验和摘要调用另计。设置 `alternate_per_category: 0` 可以关闭按标题查找替代报道，设置 `section_refill.enabled` 为 false 可以关闭整轮分栏补搜。离线、仅缓存和断点续跑都不会启动新增的七天补搜。
 
-超出常规时间窗口的内容在日期行标记「近7天补录」或「近30天补录」。缺乏可靠证据时允许栏目留空。原文主体只按 `verification_aliases` 中明确配置的同一机构别称核对。引用可以有换行或全角标点差异，最终使用原文中的连续片段。
+超出常规时间窗口的内容在日期行标记「近7天补录」「近30天补录」或「重点补报」。缺乏可靠证据时允许栏目留空。原文主体只按 `verification_aliases` 中明确配置的同一机构别称核对。引用可以有换行或全角标点差异，最终使用原文中的连续片段。
+
+## 国内外重点机构发布与补报
+
+普通日报默认覆盖最近 3 个自然日，最多 7 条。正常联网运行时，`config/brainsong.yaml` 的 `major_releases` 独立检查近 14 天的脑模型与脑机产品发布。机构名单分国内与海外两组，`leaders` 配置别名，`domains` 配置官方域名。竞品官网沿用 `competitor_domains`。机构名称只用于发现线索，仍需有脑科学业务信号和发布动作。
+
+- 竞品搜索返回其他机构的重要发布时，先独立保留候选。近期消息可进入普通筛选，超出 3 天的消息交给重点核验。标签按文章中的真实主体生成。相同标题的转载共用一次评分，保留备用原文。
+- `config/sources.yaml` 中的 `github_org` 和 `hf_models` 分别检查 GitHub 组织及 Hugging Face 模型账号最近创建的 50 个项目。每个账号最多读取 3 份相关 README。检查完整账号名称，排除私有项目、归档项目和派生仓库。只监测新建项目，旧仓库更新不会按新首发推送。仓库记录须取得可读 README 并通过相关性和内容核验，日报标明「仓库创建日」。创建时间不能证明产品已上市。
+- 默认新增 4 条专项查询。搜索接口按月召回，程序再执行 14 天检查。普通筛选中达到 85 分但无法读取正文的重点线索，最多再用 2 条查询追溯官网。新一轮运行最多为专项安排 6 个候选参与分析，模型核验、去重、摘要另计。预览也会使用联网与模型额度。离线、无 AI、缓存和续跑模式不启动这套专项流程。
+- 专项结果须达到 85 分，具备明确的事件日期和可核实正文，并通过历史去重。专项每期最多新增或替换 1 条。日报已满时，只能替换评分更低且替换后仍符合类别、竞品与公司数量限制的消息。补报按事件日显示「重点补报」。未达标时保留原有内容。
+- `selection.md` 和 `selection.json` 展示按机构归属统计的命中、官方来源占比、核验和入选情况。官方占比分母为命中的不同链接，包含转载。事件至入选平均天数按已知事件日计算，不能据此推断第一次发现的时间。搜索日志可按 `major_discovery`、`cross_brand_daily`、`major_verified`、`major_included`、`major_summary` 排查。查询和 README 失败查看 `query_end` 的 `status`、`error`。
+- 临时停用时将 `major_releases.enabled` 改为 `false`。只想节省新增搜索额度时，将 `queries` 设为 `[]`、`max_alternates` 设为 `0`，保留官方账号检查及现有搜索结果的重点核验。
+
+## 脑模型检索和漏检排查
+
+正常联网运行时，核心方向保留原查询，另加 3 条脑模型查询。可在 `config/brainsong.yaml` 的 `brain_model_queries` 中调整，每条不超过 70 个字符。设为 `[]` 可关闭额外的联网查询。日常 arXiv 和学术补搜也覆盖了脑模型。Meta FAIR、NeuroAI 和 UBM 需要搭配脑模型、脑活动或脑信号等上下文。只有公司名称或缩写不能单独通过初筛。日报和补搜时间窗没有改变。
+
+每次运行生成独立的 `logs/search/报告日期/运行时间-随机标识.jsonl`，完成时命令行会返回 `search_log` 路径。文件按行实时写入，同日重跑和预览不会清掉旧记录。异常退出前已写入的行仍可查看。本地不自动清理，请留意磁盘空间。GitHub Actions 的日志产物仍保留 30 天。旧版本未记录的结果无法恢复。
+
+在项目根目录用 PowerShell 检查最近一次运行。先修改 `$keyword` 为目标标题或关键词。
+
+```powershell
+$keyword = 'Universal Brain Model|通用大脑模型|Meta FAIR'
+$file = Get-ChildItem -LiteralPath .\logs\search -Recurse -Filter *.jsonl | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$rows = Get-Content -LiteralPath $file.FullName -Encoding UTF8 | ForEach-Object { ConvertFrom-Json -InputObject $_ }
+$hits = $rows | Where-Object { $_.query -match $keyword -or $_.title -match $keyword -or $_.content -match $keyword }
+$rows | Where-Object { ($_.query_id -and $_.query_id -in $hits.query_id) -or ($_.id -and $_.id -in $hits.id) } | Select-Object event,query_id,query,title,reason,status,results,http,code | Format-List
+```
+
+- `query_start` 和 `query_end` 用 `query_id` 对应。先看实际查询、来源、域名、时间范围、耗时、缓存和结果数。成功且 `results=0` 表示没有返回可用条目。失败记录显示异常类型以及可取得的 HTTP 状态或业务码。出现 `1113` 后，`skipped=true` 表示该次查询已因欠费跳过。
+- `result` 记录智谱返回的标题、链接、媒体、日期和原始搜索摘要，包含未入选的结果。RSS 和 arXiv 在日期筛选前记录条目。站点列表和 API 记录解析出的文章。来源不可访问时只能记录失败信息。
+- `candidate` 用文章 `id` 串起筛选过程。常见原因包括 `outside_window` 超出时间窗、`no_context` 业务关联不足、`merged` 合并到 `into` 指向的条目、`deferred` 暂未进入分析、`screened_out` 未通过相关性筛选。以 `final` 确认日报最终入选情况。仅出现检索词不能证明搜到了报道。
+- 日志为检索和筛选记录，不保存请求头、模型对话、原始响应包、网页全文或异常原文。已配置的密钥及常见敏感链接参数会脱敏。文件包含检索策略和报道摘要，分享前请检查内容，勿把 `logs/` 提交到仓库。
 
 ## 竞品检索与来源维护
 

@@ -30,6 +30,10 @@ def rating(item, scoring):
 
 
 def attach(item, state, scoring, today):
+    if item.date_evidence == 'repository_created' and item.content_verified:
+        # The configured owner is trusted, never promote the entire hosting site.
+        item.source_authority, item.source_recognition = 95, 90
+        return item
     key = source_key(item)
     record = state.source_authority(key)
     authority, recognition, basis = rating(item, scoring)

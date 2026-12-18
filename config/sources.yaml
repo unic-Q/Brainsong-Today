@@ -174,6 +174,7 @@
   name: arXiv
   url: https://export.arxiv.org/api/query
   kind: arxiv
+  query: '((cat:q-bio.NC OR cat:cs.HC OR cat:eess.SP OR cat:cs.LG) AND (all:"EEG" OR all:"ear-EEG" OR all:"brain-computer interface")) OR all:"universal brain model" OR all:"brain foundation model" OR all:"neural foundation model" OR all:"foundation model for brain signals"'
   type: 学术平台
   enabled: true
   category: 学术
@@ -217,7 +218,7 @@
   query: 脑机接口 脑电 神经数据 医疗器械 指导原则
 # Entries below passed list + one article-page reading on 2026-09-17.
 # Group is discovery organization, not the final brief's category or relevance.
-- {id: audio52, name: 我爱音频网, group: 科技新闻, url: 'https://www.52audio.com/feed', kind: feed, category: 行业, enabled: true}
+- {id: audio52, name: 我爱音频网, group: 科技新闻, url: 'https://www.52audio.com/feed', kind: feed, category: 行业, enabled: false, status: 2026-12-17 起持续返回404，暂停}
 - {id: techcrunch, name: TechCrunch, group: 科技新闻, url: 'https://techcrunch.com/feed/', kind: feed, category: 行业, enabled: true}
 - {id: spectrum, name: IEEE Spectrum, group: 科技新闻, url: 'https://spectrum.ieee.org/feeds/feed.rss', kind: feed, category: 行业, enabled: true}
 - {id: microsoft-research, name: Microsoft Research, group: 大厂博客, url: 'https://www.microsoft.com/en-us/research/feed/', kind: feed, category: 行业, enabled: true}
@@ -335,7 +336,8 @@
   detail_context: true
   type: 地方媒体
   category: 行业
-  enabled: true
+  enabled: false
+  status: 2026-12-17 起返回405，站点接口变更，暂停
 
 - id: zhongshan-science
   name: 中山市科技局·科技动态
@@ -365,3 +367,11 @@
   type: 应用商店
   category: 行业
   enabled: true
+
+# 只查询官方组织的公开新仓库或模型，不按更新时间推断首发。
+- {id: meta-repos, name: Meta, kind: github_org, owner: facebookresearch, url: 'https://api.github.com/orgs/facebookresearch/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}
+- {id: meta-models, name: Meta, kind: hf_models, owner: facebook, url: 'https://huggingface.co/api/models?author=facebook&sort=createdAt&direction=-1&limit=50', enabled: true}
+- {id: deepmind-repos, name: Google DeepMind, kind: github_org, owner: google-deepmind, url: 'https://api.github.com/orgs/google-deepmind/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}
+- {id: microsoft-repos, name: Microsoft, kind: github_org, owner: microsoft, url: 'https://api.github.com/orgs/microsoft/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}
+- {id: baidu-repos, name: 百度, kind: github_org, owner: baidu, url: 'https://api.github.com/orgs/baidu/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}
+- {id: tencent-repos, name: 腾讯, kind: github_org, owner: Tencent, url: 'https://api.github.com/orgs/Tencent/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}

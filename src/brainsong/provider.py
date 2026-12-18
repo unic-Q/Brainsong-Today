@@ -1,5 +1,6 @@
 """Official BigModel only. No model-directed tools, shell, links or file access."""
 import json
+import time
 from copy import deepcopy
 import re
 
@@ -55,36 +56,53 @@ class OfficialGLM:
         self._search_results = {}
         self.savings = {"search_hits": 0, "compact_json_bytes": 0}
 
+    @staticmethod
+    def _error_code(exc):
+        try:
+            body = exc.response.json()
+        except ValueError:
+            return ''
+        error = body.get('error') if isinstance(body, dict) else None
+        return str(error.get('code', '')) if isinstance(error, dict) else ''
+
     def post(self, url, payload, kind):
         if not self.key:
             raise RuntimeError("缺少智谱官方密钥")
         self.calls[kind] += 1
         if self.progress:
             self.progress('API ' + kind + ' start', call=self.calls[kind])
-        try:
-            response = self.client.post(url, headers={"Authorization": "Bearer " + self.key}, json=payload)
-            response.raise_for_status()
-            data = response.json()
-        except Exception as exc:
-            if isinstance(exc, httpx.HTTPStatusError):
-                status = exc.response.status_code
-                try:
-                    body = exc.response.json()
-                except ValueError:
-                    body = None
-                error = body.get('error') if isinstance(body, dict) else None
-                code = str(error.get('code', '')) if isinstance(error, dict) else ''
-                detail = {'endpoint': kind, 'http': status}
-                if re.fullmatch(r'[0-9]{1,8}', code):
-                    detail['code'] = code
-                self.diagnostics.append(detail)
-                if kind == 'search' and status == 429 and code == '1113':
-                    self.search_overdue = True
+        attempts = 3
+        for attempt in range(attempts):
+            try:
+                response = self.client.post(url, headers={"Authorization": "Bearer " + self.key}, json=payload)
+                response.raise_for_status()
+                data = response.json()
+                break
+            except Exception as exc:
+                # Transient rate limiting (429 without billing code 1113) gets a
+                # short backoff; an overdue account never recovers within one run.
+                if (isinstance(exc, httpx.HTTPStatusError)
+                        and exc.response.status_code == 429
+                        and self._error_code(exc) != '1113'
+                        and attempt < attempts - 1):
                     if self.progress:
-                        self.progress('智谱搜索因账户欠费暂停（1113），本轮继续使用其他信源')
-            if self.progress:
-                self.progress('API ' + kind + ' failed ' + type(exc).__name__)
-            raise
+                        self.progress('API ' + kind + ' rate limited, retrying', attempt=attempt + 1)
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                if isinstance(exc, httpx.HTTPStatusError):
+                    status = exc.response.status_code
+                    code = self._error_code(exc)
+                    detail = {'endpoint': kind, 'http': status}
+                    if re.fullmatch(r'[0-9]{1,8}', code):
+                        detail['code'] = code
+                    self.diagnostics.append(detail)
+                    if kind == 'search' and status == 429 and code == '1113':
+                        self.search_overdue = True
+                        if self.progress:
+                            self.progress('智谱搜索因账户欠费暂停（1113），本轮继续使用其他信源')
+                if self.progress:
+                    self.progress('API ' + kind + ' failed ' + type(exc).__name__)
+                raise
         if self.progress:
             self.progress('API ' + kind + ' complete', call=self.calls[kind])
         if "error" in data:

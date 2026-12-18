@@ -13,7 +13,9 @@ from urllib.parse import urlsplit
 import yaml
 
 from repo_courier.pushers.feishu import FeishuPusher
-from .collect import Reader, bing_news, collect_source, collect_wechat, from_search, metadata
+from repo_courier.matching import match_rule
+from . import major
+from .collect import REPOSITORY_KINDS, Reader, bing_news, collect_source, collect_wechat, from_search, metadata
 from .editor import same_event, compact_title, display_summary, usable_summary, merge, merge_event_reports, prepare, relevance_filter, render, select, summarize, fill_link_only
 from .model import Article, digest, ranking_score, shortlist_score, freshness_factor, source_factor, source_key, star_text, verified_arxiv_date
 from .provider import OfficialGLM
@@ -21,6 +23,7 @@ from .product_pages import detect_product_launches, enrich_product_pages
 from .secrets import api_key, KeyConfigurationError
 from .state import State
 from .progress import Progress
+from .search_log import candidate, log, session, web_search
 from .acquisition import (business_context, business_signal_tier,
                           source_priority, date_priority, estimated_relevance)
 from .authority import attach as attach_source_authority
@@ -72,6 +75,10 @@ def load(root):
             raise ValueError('采集优先级规则错误')
         for pattern in hint['all']:
             re.compile(pattern)
+    major.validate(cfg.get('major_releases', {}))
+    extra = cfg.get('brain_model_queries', [])
+    if not isinstance(extra, list) or any(not isinstance(q, str) or not 1 <= len(q.strip()) <= 70 for q in extra):
+        raise ValueError('脑模型检索词应为 1 到 70 个字符')
     for rule in rules["rules"]:
         if not 1 <= rule["weight"] <= 100 or not rule["groups"] or not all(
                 isinstance(g, list) and g and all(isinstance(w, str) and w.strip() for w in g) for g in rule["groups"]):
@@ -183,6 +190,14 @@ def queries(rules, cfg, today):
     return result
 
 
+def planned_queries(rules, cfg, today):
+    yield from queries(rules, cfg, today)
+    for query in cfg.get('brain_model_queries', []):
+        yield '核心', query.strip()
+    for query in cfg.get('overseas_giant_queries', []):
+        yield '核心', query.strip()
+
+
 def site_search_ids(sources, today):
     """With eight configured sites, the two four-site groups alternate daily."""
     group = today.toordinal() % 2
@@ -198,9 +213,11 @@ def search_site(provider, source, cfg, today):
                  else (cfg['search_recency'],))
     found, collected, errors = [], [], []
     for recency in recencies:
+        if getattr(provider, 'search_overdue', False):
+            break
         try:
-            rows = provider.search(source.get('query', '脑机接口 脑电 耳机 教育'), domain,
-                                   recency=recency)
+            rows = web_search(provider, source.get('query', '脑机接口 脑电 耳机 教育'), domain,
+                              recency=recency, topic=source.get('id', domain))
             batch = from_search(rows, source.get('category', '行业'), domain)
             found.extend(batch)
             collected.extend(fresh_collection(batch, cfg, today))
@@ -209,6 +226,18 @@ def search_site(provider, source, cfg, today):
         if any(item.published for item in collected):
             break
     return found, collected, errors
+
+
+def competitor_matches(items, topic, cfg, state):
+    result = []
+    for item in items:
+        if not competitor_event(item, cfg).startswith(topic + '·'):
+            candidate(item, 'competitor_mismatch', topic=topic)
+        elif state is not None and state.sent(item):
+            candidate(item, 'already_sent', topic=topic)
+        else:
+            result.append(item)
+    return result
 
 
 def search_direction(provider, topic, direction_queries, cfg, today, cache=None, *, state=None):
@@ -225,24 +254,25 @@ def search_direction(provider, topic, direction_queries, cfg, today, cache=None,
             if '/' in site:
                 terms = query
         key = (query, recency, domain)
-        if key not in cache:
-            cache[key] = provider.search(terms, recency=recency, **({'domain': domain} if domain else {}))
-        found = from_search(cache[key], category, domain)
+        rows = web_search(provider, terms, domain, recency, topic=topic, cache=cache, cache_key=key)
+        found = from_search(rows, category, domain)
         collected = fresh_collection(found, cfg, today)
         if topic.startswith('竞品·'):
-            collected = [a for a in collected if competitor_event(a, cfg).startswith(topic + '·')
-                         and (state is None or not state.sent(a))]
+            collected = competitor_matches(collected, topic, cfg, state)
         batches.append((query, recency, found, collected))
         dated_hits.update(item.identity for item in collected if item.published)
     primary = 'oneDay' if cfg.get('strict_event_freshness') else cfg['search_recency']
     for query in direction_queries:
+        if getattr(provider, 'search_overdue', False):
+            log('search_skipped', topic=topic, reason='billing')
+            break
         try:
             fetch(query, primary)
         except Exception as exc:
             errors.append((query, primary, exc))
     if cfg.get('strict_event_freshness') and len(dated_hits) < 2:
         for query in direction_queries[:2]:
-            if len(dated_hits) >= 2:
+            if len(dated_hits) >= 2 or getattr(provider, 'search_overdue', False):
                 break
             try:
                 fetch(query, 'oneWeek')
@@ -257,8 +287,15 @@ def active_window(item, cfg, today):
 
 def fresh_collection(items, cfg, today):
     """Discard explicitly old rows before persistence; undated rows still need metadata."""
-    return [item for item in items if verified_arxiv_date(item)
-            and (not item.published or active_window(item, cfg, today))]
+    result = []
+    for item in items:
+        if not verified_arxiv_date(item):
+            candidate(item, 'unverified_arxiv')
+        elif item.published and not active_window(item, cfg, today):
+            candidate(item, 'outside_window', days=cfg['windows'].get(item.category))
+        else:
+            result.append(item)
+    return result
 
 
 def trusted_first_seen(items, source, state, today, lookback_days):
@@ -314,9 +351,11 @@ def aggregate_page(item):
 
 
 def finish_item(item, cfg, state, provider, reader, today, *, offline, no_ai):
-    if not offline and not item.content_verified and not usable_summary(item.summary, item.title) and len(item.body) < cfg['short_body_chars']:
+    if (not offline and not getattr(provider, 'search_overdue', False)
+            and not item.content_verified
+            and not usable_summary(item.summary, item.title) and len(item.body) < cfg['short_body_chars']):
         try:
-            extras = from_search(provider.search(item.title[:70]))
+            extras = from_search(web_search(provider, item.title[:70], topic='同题补搜'))
             compatible = [a for a in merge([item] + extras) if a.url == item.url]
             if compatible:
                 item.summary, item.body, item.sources = compatible[0].summary, compatible[0].body, compatible[0].sources
@@ -338,6 +377,17 @@ def finish_item(item, cfg, state, provider, reader, today, *, offline, no_ai):
             compact_title(item, provider, state, today)
         return True
     return False
+
+
+def title_rule_hits(item):
+    """Headline-level keyword strength of an item's matched rules.
+
+    Daily digests, stock roundups and spam pages match high-weight rules only
+    through incidental summary/body mentions, while genuine domain news carries
+    the topic in its title (2026-12-17: "汤不热网站" beat the Meta brain-model
+    scoop on freshness despite an empty headline).
+    """
+    return sum(1 for rule in item.matches if match_rule(item.title, rule["groups"]))
 
 
 def direction_batch(queue, picks, cfg, estimate, size, can_read=True, exploration_due=False,
@@ -395,6 +445,7 @@ def direction_batch(queue, picks, cfg, estimate, size, can_read=True, exploratio
                     analysis_counts[a.category] + sum(x.category == a.category for x in result),
                     direction_priority.get(a.category, 5),
                     -business_signal_tier(a, cfg),
+                    -title_rule_hits(a),
                     not (needs_read(a) and a.identity in trusted_undated_ids),
                     -recent,
                     -estimate(a), -source_priority(a, cfg), representation, evidence_level, a.identity)
@@ -415,12 +466,23 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
     """Retain everything; spend enrichment and AI work only on priority batches."""
     audit = audit or SelectionAudit()
     recent_undated_ids = recent_undated_ids or {}
-    pool = merge([a for a in items if not state.deleted(a) and verified_arxiv_date(a)])
+    retained = []
+    for item in items:
+        if state.deleted(item):
+            candidate(item, 'deleted')
+        elif not verified_arxiv_date(item):
+            candidate(item, 'unverified_arxiv')
+        else:
+            retained.append(item)
+    pool = merge(retained)
     queue = []
     for item in pool:
         prepared = prepare(item, rules, exclusions)
         audit.count(item, 'pool')
-        if not prepared or state.sent(item) or low_signal_title(item.title):
+        exclusion = ('excluded' if not prepared else 'already_sent' if state.sent(item)
+                     else 'low_signal_title' if low_signal_title(item.title) else '')
+        if exclusion:
+            candidate(item, exclusion)
             audit.count(item, 'excluded_or_sent')
             continue
         item.competitor_event = competitor_event(item, cfg)
@@ -437,7 +499,7 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
     def estimate(item):
         weight = estimated_relevance(item, cfg)
         return weight * (freshness_factor(item, today, scoring) if item.published else 0)
-    queue.sort(key=lambda a: (a.exploration, -business_signal_tier(a, cfg), -estimate(a),
+    queue.sort(key=lambda a: (a.exploration, -business_signal_tier(a, cfg), -title_rule_hits(a), -estimate(a),
                              a.category == '学术', a.category != '政策', a.identity))
     counts = state.get('counts', {'total': 0, 'exploration': 0})
     allowance = int((counts['total'] + cfg['max_items']) * cfg['exploration_ratio']) - counts['exploration']
@@ -548,11 +610,14 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
                         item.first_reported = first_seen
                         item.date_evidence = 'recent_first_seen'
                         progress('recent first seen', article=cursor-len(raw)+offset)
+                    candidate(item, 'detail_checked')
                     if date_checks is not None:
                         date_checks.append({'source': item.source, 'status': item.date_evidence,
                                             'dated': bool(item.published)})
                 except Exception as exc:
                     state.error(today, '文章读取:' + item.url, exc)
+                    candidate(item, 'read_failed', error=type(exc).__name__,
+                              http=getattr(getattr(exc, 'response', None), 'status_code', None))
                     if date_checks is not None:
                         date_checks.append({'source': item.source, 'status': 'read_failed', 'dated': False})
                     if check_page:
@@ -618,6 +683,11 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
                 verification_counts['old_event'] += 1
                 rejected.add(item.identity)
                 progress('old event rejected')
+                continue
+            watch = cfg.get('_release_watch')
+            if watch and not watch.qualifies(item):
+                audit.count(item, 'major_unconfirmed')
+                rejected.add(item.identity)
                 continue
             attach_source_authority(item, state, scoring, today)
             if ai and previously_covered(item, history, provider, state, today):
@@ -756,20 +826,20 @@ def monthly_competitors(cfg, rules, exclusions, state, provider, reader, today, 
             queries_for_company.append(supplement)
         found = []
         for query in queries_for_company:
+            if getattr(provider, 'search_overdue', False):
+                break
             try:
-                rows = from_search(provider.search(query, recency='oneMonth'), '行业')
-                matches = [a for a in fresh_collection(rows, monthly, today)
-                           if competitor_event(a, cfg).startswith(f'竞品·{company}·') and not state.sent(a)]
+                rows = from_search(web_search(provider, query, recency='oneMonth', topic=source), '行业')
+                matches = competitor_matches(fresh_collection(rows, monthly, today), '竞品·' + company, cfg, state)
                 found.extend(matches)
                 source_stats.append(source_date_report(source, matches, reader, rows))
             except Exception as exc:
                 state.error(today, source, exc)
                 source_stats.append(source_failure_report(source, 'failed', exc))
-        if not found:
+        if not found and cfg.get('bing_news_fallback_enabled', False):
             try:
                 rows = bing_news(queries_for_company[0], reader, today, '行业', lookback_days=30)
-                found = [a for a in fresh_collection(rows, monthly, today)
-                         if competitor_event(a, cfg).startswith(f'竞品·{company}·') and not state.sent(a)]
+                found = competitor_matches(fresh_collection(rows, monthly, today), '竞品·' + company, cfg, state)
                 source_stats.append(source_date_report(source + ':bing', found, reader, rows))
             except Exception as exc:
                 state.error(today, source + ':bing', exc)
@@ -809,6 +879,14 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
         key = key_prompt() if key_prompt else ""
         if not key:
             raise KeyConfigurationError("缺少智谱密钥，请运行 brainsong-today --setup-key 或设置 ZHIPU_API_KEY。")
+    with session(root, today, key, offline=offline, cached_only=cached_only, resume=resume,
+                 send=send, no_ai=no_ai, lookback_days=cfg['lookback_days']) as path:
+        return _run(root, today, cfg, rules, exclusions, sources, key, path,
+                    offline, no_ai, send, fixture, state_path, resume, cached_only)
+
+
+def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
+         offline, no_ai, send, fixture, state_path, resume, cached_only):
     state_path = Path(state_path) if state_path else (":memory:" if offline else root / "state/brainsong.sqlite3")
     state = State(state_path)
     history_snapshot = None
@@ -835,6 +913,10 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
     source_stats = []
     date_checks = []
     recent_undated_ids = {}
+    plan = cfg.get('major_releases', {})
+    watch = (major.ReleaseWatch(cfg, today) if plan.get('enabled') and not
+             (offline or cached_only or resume or no_ai) and cfg['ai']['enabled'] else None)
+    log('phase', name='daily')
     try:
         state.prune(today, cfg['lookback_days'], drop_undated=True,
                     use_first_reported=cfg.get('strict_event_freshness', False),
@@ -848,8 +930,10 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
             # Explicit local continuation: no website recrawl; only configured targeted search.
             items = []
             for category, query, domain in ([] if cached_only else cfg.get('supplement_queries', [])):
+                if getattr(provider, 'search_overdue', False):
+                    break
                 try:
-                    found = from_search(provider.search(query, domain, recency=cfg['search_recency']), category, domain)
+                    found = from_search(web_search(provider, query, domain, cfg['search_recency'], topic='定向补搜:' + category), category, domain)
                     collected = fresh_collection(found, cfg, today)
                     state.retain_candidates(collected, today)
                     items.extend(collected)
@@ -866,15 +950,20 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
             for source in ordered_sources:
                 if not source.get("enabled", True):
                     continue
+                if source['kind'] in REPOSITORY_KINDS and not watch:
+                    continue
                 progress('source start ' + source['id'])
                 try:
                     if source["kind"] == "search":
                         if source['id'] not in scheduled_sites or site_searches >= cfg.get('site_search_limit', 4):
+                            log('deferred', source=source['id'], reason='rotation' if source['id'] not in scheduled_sites else 'limit')
                             progress('site search deferred ' + source['id'])
                             source_stats.append(source_failure_report(source['id'], 'deferred'))
                             continue
                         site_searches += 1
                         found, collected, errors = search_site(provider, source, cfg, today)
+                        if watch:
+                            watch.observe(found, source['id'])
                         for recency, exc in errors:
                             state.error(today, '定向搜索:' + source['id'] + ':' + recency, exc)
                         state.retain_candidates(collected, today)
@@ -885,7 +974,11 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
                     else:
                         collected = collect_source(source, reader, today, rules,
                                                    filter_relevance=False,
-                                                   lookback_days=cfg['lookback_days'])
+                                                   lookback_days=(max(watch.days, cfg['lookback_days'])
+                                                                  if watch and source['kind'] != 'arxiv'
+                                                                  else cfg['lookback_days']))
+                        if watch:
+                            watch.observe(collected, source['id'])
                         collected = fresh_collection(collected, cfg, today)
                         recent_undated_ids.update(trusted_first_seen(
                             collected, source, state, today, cfg['lookback_days']))
@@ -898,7 +991,10 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
                 progress('source complete ' + source['id'], total_candidates=len(items))
             if cfg.get("wechat_enabled", False):
                 try:
-                    collected = fresh_collection(collect_wechat(root, reader, today), cfg, today)
+                    original = collect_wechat(root, reader, today)
+                    if watch:
+                        watch.observe(original, 'wechat')
+                    collected = fresh_collection(original, cfg, today)
                     state.retain_candidates(collected, today)
                     items.extend(collected)
                     source_stats.append(source_date_report('wechat', collected, reader))
@@ -906,7 +1002,7 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
                     state.error(today, "微信公众号", exc)
                     source_stats.append(source_failure_report('wechat', 'failed', exc))
             if cfg.get("public_news_search_enabled", False):
-                for topic, query in queries(rules, cfg, today):
+                for topic, query in planned_queries(rules, cfg, today):
                     if topic == "学术":
                         continue
                     try:
@@ -923,7 +1019,7 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
             if cfg["search_enabled"]:
                 search_results = {}
                 topic_queries = {}
-                for topic, query in queries(rules, cfg, today):
+                for topic, query in planned_queries(rules, cfg, today):
                     topic_queries.setdefault(topic, []).append(query)
                 for company in cfg.get('competitors', {}):
                     topic_queries['竞品·' + company] = competitor_queries(company, cfg, today)
@@ -931,6 +1027,17 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
                     batches, errors = search_direction(provider, topic, direction_queries, cfg, today,
                                                        search_results, state=state)
                     for query, recency, found, collected in batches:
+                        if watch:
+                            # 'found' is unfiltered, including different companies and older announcements.
+                            watch.observe(found, topic)
+                            if topic.startswith('竞品·'):
+                                matched_ids = {a.identity for a in collected}
+                                for row in found:
+                                    if (row.identity not in matched_ids and row.identity in watch.rows
+                                            and active_window(row, cfg, today) and not state.sent(row)):
+                                        candidate(row, 'cross_brand_daily', via=topic)
+                                        items.append(row)
+                                        state.retain_candidates([row], today)
                         state.retain_candidates(collected, today)
                         items.extend(collected)
                         report_id = 'search:' + topic
@@ -938,16 +1045,18 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
                             channel = query.split()[0] if query.startswith('site:') else '全网'
                             report_id += f':{channel}:{recency}'
                         source_stats.append(source_date_report(report_id, collected, reader, found))
-                    if topic.startswith('竞品·') and not any(
-                            a.published and not state.sent(a) for _, _, _, rows in batches for a in rows):
+                    if (topic.startswith('竞品·') and cfg.get('bing_news_fallback_enabled', False)
+                            and not any(
+                                a.published and not state.sent(a) for _, _, _, rows in batches for a in rows)):
                         company = topic.removeprefix('竞品·')
                         fallback_query = direction_queries[0]
                         source_id = 'bing:' + topic
                         try:
                             found = bing_news(fallback_query, reader, today, '行业',
                                               lookback_days=cfg['lookback_days'])
-                            collected = [a for a in fresh_collection(found, cfg, today)
-                                         if competitor_event(a, cfg).startswith(topic + '·')]
+                            if watch:
+                                watch.observe(found, source_id)
+                            collected = competitor_matches(fresh_collection(found, cfg, today), topic, cfg, None)
                             state.retain_candidates(collected, today)
                             items.extend(collected)
                             source_stats.append(source_date_report(source_id, collected, reader, found))
@@ -963,8 +1072,28 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
                                          progress, offline=offline, no_ai=no_ai, date_checks=date_checks,
                                          recent_undated_ids=recent_undated_ids, audit=audits['daily'])
         supplemental = not offline and not no_ai and cfg['ai']['enabled'] and cfg['search_enabled']
+        if watch:
+            log('phase', name='major', lookback_days=watch.days)
+            if cfg['search_enabled']:
+                watch.search(provider, state, reader, audits['daily'], source_stats, source_date_report)
+            releases = watch.candidates(audits['daily'], state, picks)
+            if releases:
+                audits['major'] = SelectionAudit()
+                limit = plan['max_candidates']
+                release_cfg = dict(cfg, windows=dict.fromkeys(CATEGORIES, watch.days),
+                                   lookback_days=watch.days, strict_event_freshness=True,
+                                   max_analysis_candidates=limit, max_refill_analysis_candidates=limit,
+                                   max_metadata_reads=limit, max_refill_metadata_reads=limit,
+                                   allowed_categories=('行业', '学术'), _release_watch=watch)
+                _, extra = process_candidates(releases, dict(release_cfg, max_items=min(limit, 7)),
+                                              rules, exclusions, state, provider, reader, today,
+                                              progress, date_checks=date_checks, audit=audits['major'])
+                picks = major.include_release(picks, extra, release_cfg, state, provider, today,
+                                              cfg['lookback_days'])
+            log('major_review', pending=len(releases))
         if (supplemental and not cached_only and not resume and cfg['lookback_days'] < 7
                 and cfg.get('section_refill', {}).get('enabled') and len(picks) < cfg['max_items']):
+            log('phase', name='weekly', lookback_days=7)
             audits['weekly'] = SelectionAudit()
             before = len(picks)
             picks = refill_sections(cfg, rules, exclusions, state, provider, reader, today, progress,
@@ -975,6 +1104,7 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
                 and len(picks) < cfg['max_items'] and cfg['lookback_days'] < 30
                 and not any(a.competitor_event for a in picks)):
             progress('monthly competitor search start')
+            log('phase', name='monthly', lookback_days=30)
             audits['monthly'] = SelectionAudit()
             before = len(picks)
             monthly_cfg = dict(cfg, max_competitor_items=min(cfg['max_competitor_items'],
@@ -988,6 +1118,7 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
         picks.sort(key=lambda a: (ranking_score(a, today, cfg.get('scoring')), shortlist_score(a, today, cfg.get('scoring')), a.identity), reverse=True)
         for item in picks:
             item.recommendation_score = ranking_score(item, today, cfg.get('scoring'))
+        log('phase', name='final')
         detect_product_launches(picks, provider, state, today, offline=offline, no_ai=no_ai)
         enrich_product_pages(picks, sources, provider, reader, state, today, offline=offline)
         if supplemental and not cached_only and not resume:
@@ -999,15 +1130,24 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
         for item in picks:
             if item.summary_kind != 'wechat_title':
                 state.save(item)
+        for item in picks:
+            candidate(item, 'final', kind=item.summary_kind)
         progress('render', items=len(picks))
         title, body = render(picks, today, lookback_days=cfg['lookback_days'])
         out = root / "reports" / today.isoformat() / ("offline-preview" if offline else "live-preview")
         out.mkdir(parents=True, exist_ok=True)
         funnel = {phase: audit.counts for phase, audit in audits.items()}
         funnel['final'] = {c: sum(a.category == c for a in picks) for c in CATEGORIES}
+        report_text = audit_markdown(audits, picks)
+        if watch:
+            report_text += '\n' + watch.report(picks)
+            log('major_summary', regions=watch.stats)
+            funnel['major_regions'] = watch.stats
+            funnel['major_backfill'] = sum(a.major_backfill for a in picks)
         funnel['wechat_title_leads'] = title_count
         funnel['competitor_items'] = sum(bool(a.competitor_event) for a in picks)
-        (out / 'selection.md').write_text(audit_markdown(audits, picks), encoding='utf-8')
+        log('selection', counts=funnel)
+        (out / 'selection.md').write_text(report_text, encoding='utf-8')
         (out / 'selection.json').write_text(json.dumps(funnel, ensure_ascii=False, indent=2), encoding='utf-8')
         (out / "brief.md").write_text(body, encoding="utf-8")
         (out / "brief.json").write_text(json.dumps({"title": title, "offline_sample": offline,
@@ -1071,9 +1211,14 @@ def run(root, today, *, offline=False, no_ai=False, send=False, fixture=None, st
                                                                    "responses": provider.diagnostics, "savings": getattr(provider, "savings", {})}, ensure_ascii=False, indent=2), encoding="utf-8")
         rows = state.db.execute("SELECT day,stage,detail FROM errors WHERE day=?", (today.isoformat(),)).fetchall()
         (logs / f"{today.isoformat()}.log").write_text("\n".join(" | ".join(r) for r in rows), encoding="utf-8")
-        return {"report": str(out / "brief.md"), "items": len(picks),
+        return {"search_log": str(search_path), "report": str(out / "brief.md"), "items": len(picks),
                 "sent": delivered, "calls": provider.calls, "errors": len(rows)}
     finally:
+        for observation in reader.observations:
+            if observation.get('stage') != 'date_parse':
+                log('source_detail', **observation)
+        log('summary', sources=source_stats, search_calls=provider.calls.get('search', 0),
+            search_hits=getattr(provider, 'savings', {}).get('search_hits', 0))
         logs = root / "logs"
         logs.mkdir(exist_ok=True)
         (logs / f"{today.isoformat()}-ai.json").write_text(json.dumps({"calls": provider.calls, "usage": provider.usage,

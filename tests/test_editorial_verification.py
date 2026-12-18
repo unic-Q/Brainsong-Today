@@ -334,6 +334,53 @@ def test_sent_events_outlive_three_day_candidate_window(tmp_path):
     state.close()
 
 
+def test_aggregate_page_focus_swaps_url_to_story_permalink(tmp_path):
+    # 2026-12-17 缺陷：频道列表页被当作新闻源，"原文"指向每日轮换的列表页。
+    state = State(tmp_path / 'history.sqlite3')
+    item = Article('科技', 'https://news.example/gb/keji/channel/index.html', str(DAY),
+                   '中青在线', date_evidence='search')
+    listing = ('<meta property="article:published_time" content="2026-10-12">'
+               '<a href="/gb/keji/articles/2026-10/12/content_abc123.html">'
+               '北京增设全国首个脑机接口职称评审专业</a>'
+               '覆盖全产业链，明年开展首次评审。北京日报客户端'
+               '<a href="/gb/keji/articles/2026-10/12/content_other.html">'
+               '无关新闻标题长度超过八个字符的报道</a>')
+    class Reader:
+        def get(self, url):
+            assert url == item.url
+            return listing
+    class AI:
+        def chat(self, *args, **kwargs):
+            return {'relevant': True, 'single_event': True, 'event_date': '',
+                    'date_quote': '', 'focus_quote': '覆盖全产业链，明年开展首次评审。',
+                    'focus_title': '北京增设全国首个脑机接口职称评审专业，明年开展首次评审',
+                    'subject': '北京', 'category': '政策', 'tags': []}
+    assert verify_finalist(item, Reader(), AI(), state, DAY)
+    assert item.url == 'https://news.example/gb/keji/articles/2026-10/12/content_abc123.html'
+    assert item.display_title.startswith('北京增设全国首个')
+    assert item.content_verified
+    state.close()
+
+
+def test_aggregate_page_without_matching_anchor_keeps_listing_url(tmp_path):
+    state = State(tmp_path / 'history.sqlite3')
+    item = Article('科技', 'https://news.example/gb/keji/channel/index.html', str(DAY),
+                   '中青在线', date_evidence='search')
+    class Reader:
+        def get(self, url):
+            return ('<meta property="article:published_time" content="2026-10-12">'
+                    '<article>山东首个脑机接口门诊开诊半年接诊500余人次。康复大学青岛中心医院'
+                    '用脑机接口帮患者重建运动功能。</article>')
+    class AI:
+        def chat(self, *args, **kwargs):
+            return {'relevant': True, 'single_event': True, 'event_date': '',
+                    'date_quote': '', 'focus_quote': '山东首个脑机接口门诊开诊半年接诊500余人次。',
+                    'focus_title': '山东首个脑机接口门诊开诊半年接诊500余人次'}
+    assert verify_finalist(item, Reader(), AI(), state, DAY)
+    assert item.url == 'https://news.example/gb/keji/channel/index.html'
+    state.close()
+
+
 def test_pipeline_refills_after_full_page_rejects_old_event(tmp_path, monkeypatch):
     cfg, policy, _ = pipeline.load(__import__('pathlib').Path(__file__).resolve().parents[1])
     old = Article('脑机星链亮相展会', 'https://news.example/old', str(DAY), '媒体',

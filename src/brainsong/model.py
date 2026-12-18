@@ -210,6 +210,7 @@ class Article:
     source_authority: float | None = None
     source_recognition: float | None = None
     content_verified: bool = False
+    major_backfill: bool = False
 
     def __post_init__(self):
         self.url = canonical(self.url)

@@ -2,7 +2,7 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from .acquisition import CORE, estimated_relevance
+from .acquisition import CORE, brain_model_context, estimated_relevance
 from .competitors import competitor_event, low_signal_title
 from .editor import prepare, same_event, select
 from .model import Article
@@ -55,7 +55,7 @@ def title_candidate(original, cfg, rules, exclusions, today):
     if lead.category == '政策' or not lead.in_window(today, {lead.category: 3}, True):
         return None
     lead.competitor_event = competitor_event(lead, cfg)
-    if not (CORE.search(title) or lead.competitor_event):
+    if not (CORE.search(title) or brain_model_context(title) or lead.competitor_event):
         return None
     lead.relevance = estimated_relevance(lead, cfg)
     if lead.relevance < options['min_priority']:
