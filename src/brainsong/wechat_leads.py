@@ -1,5 +1,6 @@
 """Last-resort WeChat leads. Never use search prose as an article summary."""
 import re
+from difflib import SequenceMatcher
 from urllib.parse import parse_qs, urlsplit
 
 from .acquisition import CORE, brain_model_context, estimated_relevance
@@ -7,6 +8,8 @@ from .competitors import competitor_event, low_signal_title
 from .editor import prepare, same_event, select
 from .model import Article
 from .repeat_guard import possible_prior
+from .collect import from_search
+from .verification import verify_finalist
 
 
 def identify_account(item, accounts):
@@ -63,7 +66,8 @@ def title_candidate(original, cfg, rules, exclusions, today):
     return lead
 
 
-def fill_title_leads(picks, unreadable, cfg, rules, exclusions, state, today):
+def fill_title_leads(picks, unreadable, cfg, rules, exclusions, state, today,
+                     provider=None, reader=None):
     options = cfg.get('wechat_title_leads', {})
     if not options.get('enabled') or len(picks) >= cfg['max_items'] or not options['max_items']:
         return picks
@@ -83,6 +87,37 @@ def fill_title_leads(picks, unreadable, cfg, rules, exclusions, state, today):
         if possible_prior(lead, unique) or any(same_event(lead, other) for other in unique):
             continue
         unique.append(lead)
+    # One bounded search per title; only a readable report about the same event
+    # can replace the title-only fallback.
+    if provider is not None and reader is not None:
+        for lead in unique[:options['max_items']]:
+            try:
+                rows = provider.search(lead.title[:65], recency='oneWeek')
+                reports = from_search(rows, lead.category)
+                reports.sort(key=lambda a: SequenceMatcher(None, a.title, lead.title).ratio(), reverse=True)
+                for report in reports[:2]:
+                    if report.url == lead.url or SequenceMatcher(None, report.title, lead.title).ratio() < .72:
+                        continue
+                    if not verify_finalist(report, reader, provider, state, today,
+                                           aliases=cfg.get('verification_aliases')):
+                        continue
+                    if not report.in_window(today, cfg['windows'], True):
+                        continue
+                    if not prepare(report, rules, exclusions) or not report.accepted:
+                        continue
+                    report.relevance = estimated_relevance(report, cfg)
+                    if report.relevance < options['min_priority']:
+                        continue
+                    report.capture_source()
+                    lead.title, lead.url, lead.source = report.title, report.url, report.source
+                    lead.summary, lead.source_summary = report.summary, report.source_summary
+                    lead.body, lead.event_date, lead.published = report.body, report.event_date, report.published
+                    lead.date_evidence, lead.content_verified = report.date_evidence, True
+                    lead.summary_kind, lead.sources = report.summary_kind, report.sources
+                    lead.tags, lead.category, lead.subject = report.tags, report.category, report.subject
+                    break
+            except Exception:
+                continue
     cap = min(cfg['max_items'], len(picks) + options['max_items'])
     chosen = select(unique, state, today, dict(cfg, max_items=cap), reserved=picks)
     return picks + [a for a in chosen if a.summary_kind == 'wechat_title']

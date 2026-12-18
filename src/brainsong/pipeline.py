@@ -1122,7 +1122,12 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
         detect_product_launches(picks, provider, state, today, offline=offline, no_ai=no_ai)
         enrich_product_pages(picks, sources, provider, reader, state, today, offline=offline)
         if supplemental and not cached_only and not resume:
-            picks = fill_title_leads(picks, audits['daily'].unreadable, cfg, rules, exclusions, state, today)
+            picks = fill_title_leads(picks, audits['daily'].unreadable, cfg, rules, exclusions,
+                                     state, today, provider, reader)
+        picks.sort(key=lambda a: (ranking_score(a, today, cfg.get('scoring')),
+                                  shortlist_score(a, today, cfg.get('scoring')), a.identity), reverse=True)
+        for item in picks:
+            item.recommendation_score = ranking_score(item, today, cfg.get('scoring'))
         title_count = sum(a.summary_kind == 'wechat_title' for a in picks)
         progress('公众号标题线索', selected=title_count)
         for item in pool:

@@ -543,7 +543,8 @@ def render(items, today, *, lookback_days=None):
         if item.summary_kind == 'wechat_title':
             link = item.url.replace(')', '%29').replace('(', '%28')
             lines += [f"**{n}. [{escape(item.category)}] {escape(item.title)}**",
-                      f"{escape(item.source)} · {item.published[:10]}",
+                      '推荐指数：' + star_text(item.recommendation_score if item.recommendation_score is not None else ranking_score(item, today)),
+                      f"{escape(item.source)} · {item.published[:10]} · 标题线索 · 事件日期未核实",
                       f"[查看原文]({link})", ""]
             continue
         tags = "／".join(escape(t) for t in item.tags[:3])

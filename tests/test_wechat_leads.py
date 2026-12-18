@@ -29,8 +29,9 @@ def test_clean_title_and_separate_delivery():
     assert not lead.summary and not lead.source_summary and not lead.content_verified
     assert lead.category == '学术' and not lead.competitor_event and lead.relevance >= 85
     body = render([lead], DAY)[1]
-    assert body.endswith(f"**1. [学术] {lead.title}**\n机器之心 · {DAY}\n[查看原文]({lead.url})")
-    assert '十亿元' not in body and '推荐指数' not in body
+    assert f"**1. [学术] {lead.title}**" in body
+    assert f"机器之心 · {DAY} · 标题线索 · 事件日期未核实" in body
+    assert '十亿元' not in body and '推荐指数' in body
     state = State(':memory:')
     state.mark([lead], DAY, 'pending')
     assert state.sent(lead)
