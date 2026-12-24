@@ -350,7 +350,7 @@ class State:
             self.progress('error ' + stage.split(':', 1)[0] + ' ' + detail.split(' ', 1)[0])
 
     def prune(self, today, candidate_days=30, *, drop_undated=False, use_first_reported=False,
-              event_days=60):
+              event_days=60, release_watch=None):
         """Discard stale candidate material without removing delivery fingerprints."""
         def expired_candidate(item, first_seen=''):
             if not item.published or item.date_evidence == 'recent_first_seen':
@@ -361,7 +361,11 @@ class State:
                 age = (today-date.fromisoformat(value[:10])).days
             except ValueError:
                 return True
-            return not 0 <= age < candidate_days
+            keep = candidate_days
+            if (release_watch and item.published and item.date_evidence != 'recent_first_seen'
+                    and candidate_days <= age < release_watch.days and release_watch.classify(item)):
+                keep = release_watch.days
+            return not 0 <= age < keep
 
         expired = [item for first_seen, payload in
                    self.db.execute('SELECT first_seen,payload FROM candidate_inputs')

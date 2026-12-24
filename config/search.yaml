@@ -1,0 +1,38 @@
+# 每日上限 65。前八项合计 45，开放发现 12，分栏补搜和公众号追溯各 4。
+enabled: true
+engine: doubao_custom
+limits: {核心: 6, 国内竞品: 10, 海外竞品: 10, 资本: 4, 学术: 3, 政策: 3, 重点: 7, 机动: 2, 开放发现: 12, 分栏补搜: 4, 公众号追溯: 4}
+# 每家网站每轮最多承担 6 次定向搜索，同一地区的竞品查询最多承担 3 次。
+site_cap: 6
+competitor_site_cap: 3
+routes:
+  - [重点, 海外, [meta-fb, neurotech, mitreview], [Meta Universal Brain Model, Meta brain decoder]]
+  - [重点, 海外, [deepmind, microsoft-research, apple-ml, mit-lab], [DeepMind neuroscience, Microsoft neural decoding, Apple EEG]]
+  - [重点, 国内, [bciwiki, qbitai, zhidx], [脑电基础模型 开源, 非侵入式脑机接口 突破]]
+  - [核心, 国内, [bciwiki, qbitai, ithome, leiphone, zhidx, jiqizhixin], [脑电耳机新品, 非侵入式脑机接口, 脑信号解码]]
+  - [核心, 海外, [neurotech, spectrum, techcrunch, mitreview, nimbus], [EEG earbuds launch, Non-invasive BCI, EEG emotion recognition]]
+  - [国内竞品, 国内, [bciwiki, ithome, qbitai, zhidx, leiphone], [强脑科技, 柔灵科技, 回车科技, 神舞科技, 岩山科技, 零唯一思, 全域智能, 未来脑律, 脑韵科技, 心可启境]]
+  - [海外竞品, 海外, [neurotech, spectrum, techcrunch, nimbus, prnews], [Neuralink, Synchron, Neurable, EMOTIV, Muse EEG, Earable Neuroscience, Neurable headphones, EMOTIV EEG, InteraXon, FRENZ Brainband]]
+  - [资本, 国内, [stcn, cyzone, cls-alt, chinaventure, 36kr], [脑机接口融资, 神经科技 投资]]
+  - [资本, 海外, [prnews, techcrunch, neurotech], [BCI startup funding, neurotechnology funding]]
+  - [学术, 国内, [bciwiki, qbitai], [脑电基础模型 论文]]
+  - [学术, 海外, [pubmed, nature-neuro, mit-lab], [EEG dataset release, ear EEG]]
+  - [政策, 国内, [gov, miit-wap, most, beijing, shanghai], [脑机接口 政策, 神经数据, 脑机接口 产业扶持]]
+# 仅开放关键词发现，正文读取仍按地区、登记域名或经核对的媒体账号准入。
+open_queries:
+  国内: [脑电 融资, 脑电大模型, 脑机接口 新品, 脑电情绪识别, 脑电数据集]
+  海外: [EEG foundation model, Neural decoding, Neuralink BCI, Synchron BCI, wearable EEG, dry EEG electrodes]
+# 第六个国内名额优先追溯站外高相关融资标题中的企业，无可追溯主体时使用备用词。
+open_reserve: 脑电 天使轮
+netease_accounts:
+  T1464069146195: 神经新境
+# 只使用独立的 4 次分栏额度，每个缺失栏目优先获得一次机会。
+refill:
+  资本: [国内, [36kr, stcn, cyzone, chinaventure, cls-alt], 脑电 融资]
+  行业: [国内, [ithome, jiqizhixin, qbitai, leiphone, bciwiki], 脑电耳机 发布]
+  学术: [海外, [pubmed, nature-neuro, mit-lab], EEG foundation model]
+  政策: [国内, [miit-wap, gov, most, shanghai, beijing], 脑电 标准]
+# 机动额度优先补官方源访问失败，剩余用于可信公众号发现。
+fallback:
+  国内: [bciwiki, qbitai, zhidx, ithome]
+  海外: [neurotech, spectrum, mitreview, nimbus]

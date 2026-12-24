@@ -595,7 +595,10 @@ def _parse_datetime(value: str) -> datetime | None:
         parsed = parsedate_to_datetime(value)
     except (TypeError, ValueError):
         try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            # 折叠多余空白：36氪等源的 pubDate 是 '2026-12-22 16:02:29  +0800'（双空格），
+            # fromisoformat 会因非单一分隔符失败。
+            normalized = " ".join(value.split()).replace("Z", "+00:00")
+            parsed = datetime.fromisoformat(normalized)
         except ValueError:
             return None
     if parsed.tzinfo is None:

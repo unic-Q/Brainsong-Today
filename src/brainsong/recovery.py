@@ -37,7 +37,13 @@ def supplement_sources(missing, unreadable, cfg, sources, provider, reader, toda
     plan = cfg['section_refill']
     trusted = cfg['scoring']['source_domains']
     for category in missing:
-        failed = sorted((a for a in unreadable if a.category == category),
+        router = getattr(provider, 'router', None)
+        if router and category in router.plan['refill']:
+            def refill(category=category):
+                return from_search(router.refill(category), category)
+            yield '分栏补搜:' + category, refill
+        failed = [a for a in unreadable if a.category == category] if not router else []
+        failed = sorted(failed,
                         key=lambda a: a.relevance or 0, reverse=True)
         for item in failed[:plan['alternate_per_category']]:
             def alternate(item=item):
@@ -65,7 +71,7 @@ def supplement_sources(missing, unreadable, cfg, sources, provider, reader, toda
                     return collect_source(academic, reader, today, rules, filter_relevance=False,
                                           lookback_days=7)
                 yield 'arxiv-week', papers
-        elif category in plan['queries']:
+        elif not router and category in plan['queries']:
             def news(category=category):
                 query, domain = plan['queries'][category]
                 return from_search(web_search(provider, query, domain, 'oneWeek', topic='分栏补搜:' + category), category, domain)

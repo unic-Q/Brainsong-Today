@@ -1,5 +1,8 @@
 """Official BigModel only. No model-directed tools, shell, links or file access."""
 import json
+import os
+
+from . import doubao
 import time
 from copy import deepcopy
 import re
@@ -54,6 +57,8 @@ class OfficialGLM:
         self.progress = None
         self.search_overdue = False
         self._search_results = {}
+        self.engine = 'search_std'  # legacy profiles without a registered plan
+        self.search_key = os.environ.get('DOUBAO_SEARCH_API_KEY','').strip()
         self.savings = {"search_hits": 0, "compact_json_bytes": 0}
 
     @staticmethod
@@ -71,7 +76,7 @@ class OfficialGLM:
         self.calls[kind] += 1
         if self.progress:
             self.progress('API ' + kind + ' start', call=self.calls[kind])
-        attempts = 3
+        attempts = 1 if kind == 'search' and hasattr(self, 'router') else 3
         for attempt in range(attempts):
             try:
                 response = self.client.post(url, headers={"Authorization": "Bearer " + self.key}, json=payload)
@@ -143,10 +148,33 @@ class OfficialGLM:
             raise ValueError("AI输出不是对象")
         return value
 
-    def search(self, query, domain="", recency="oneMonth"):
+    _STD_SPLIT = re.compile(r"\s+or\s+", re.I)
+
+    @classmethod
+    def simplify_for_std(cls, query):
+        """search_std ignores boolean syntax and ANDs every token, so OR-groups
+        collapse to zero hits. Keep the longest alternative that mentions CJK text."""
+        text = query.replace("(", " ").replace(")", " ").replace('"', " ")
+        parts = [p.strip() for p in cls._STD_SPLIT.split(text) if p.strip()]
+        if len(parts) < 2:
+            return parts[0] if parts else text.strip()
+        cjk = lambda p: len(re.findall("[一-龥]", p))
+        return max(parts, key=lambda p: (cjk(p), len(p)))
+
+    def search(self, query, domain="", recency="oneMonth", *, discovery=False):
         if self.search_overdue:
             raise SearchBillingError('智谱搜索欠费（1113）')
-        payload = {"search_engine": "search_pro", "search_query": query[:70],
+        router = getattr(self, 'router', None)
+        if discovery:
+            if domain or not router or router.open_request != (query, recency):
+                raise ValueError("开放搜索必须由预算路由发起")
+        elif router and (not domain or domain not in set(router.hosts.values()) | {'mp.weixin.qq.com'}):
+            raise ValueError("未登记的定向搜索")
+        if self.engine == doubao.ENGINE:
+            return doubao.search(self, query, domain, recency, discovery=discovery)
+        if self.engine == 'search_std' and ' OR ' in query.upper():
+            query = self.simplify_for_std(query)
+        payload = {"search_engine": self.engine, "search_query": query[:70],
                    "search_intent": False, "count": 10,
                    "content_size": "medium"}
         if recency:

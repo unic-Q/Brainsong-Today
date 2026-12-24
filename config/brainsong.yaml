@@ -280,7 +280,7 @@ search_topics:
   学术: 研究
 # 仅在短周期日报仍有空位时，按缺失类别补充近七天公开报道。
 section_refill:
-  enabled: false
+  enabled: true
   alternate_per_category: 1
   max_candidates: 12
   queries:

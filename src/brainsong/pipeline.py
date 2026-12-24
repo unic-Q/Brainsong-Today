@@ -14,7 +14,7 @@ import yaml
 
 from repo_courier.pushers.feishu import FeishuPusher
 from repo_courier.matching import match_rule
-from . import major
+from . import major, routing
 from .collect import REPOSITORY_KINDS, Reader, bing_news, collect_source, collect_wechat, from_search, metadata
 from .editor import same_event, compact_title, display_summary, usable_summary, merge, merge_event_reports, prepare, relevance_filter, render, select, summarize, fill_link_only
 from .model import Article, digest, ranking_score, shortlist_score, freshness_factor, source_factor, source_key, star_text, verified_arxiv_date
@@ -39,6 +39,17 @@ def load(root):
     cfg = yaml.safe_load((root / "config/brainsong.yaml").read_text(encoding="utf-8"))
     rules = yaml.safe_load((root / "config/keywords.yaml").read_text(encoding="utf-8"))
     sources = yaml.safe_load((root / "config/sources.yaml").read_text(encoding="utf-8"))
+    routes = root / 'config/search.yaml'
+    if not routes.exists() and any('tier' in s for s in sources):
+        raise ValueError('缺少定向检索配置 config/search.yaml')
+    if routes.exists():
+        plan = yaml.safe_load(routes.read_text(encoding='utf-8'))
+        routing.load_plan(plan, sources)
+        if plan['engine'] == 'doubao_custom' and not plan.get('enabled', True):
+            raise ValueError('豆包 Custom 需要开启信源白名单')
+        if plan.get('enabled', True):
+            cfg['routing'] = plan
+            cfg.update(public_news_search_enabled=False, bing_news_fallback_enabled=False, wechat_enabled=False)
     wechat_path = root / 'config/wechat.yaml'
     if wechat_path.is_file():
         options = (yaml.safe_load(wechat_path.read_text(encoding='utf-8')) or {}).get('title_leads', {})
@@ -467,7 +478,13 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
     audit = audit or SelectionAudit()
     recent_undated_ids = recent_undated_ids or {}
     retained = []
+    router = getattr(provider, 'router', None)
     for item in items:
+        if router and not router.permits(item.url):
+            candidate(item, 'outside_registry')
+            continue
+        if router:
+            item.sources = [s for s in item.sources if router.permits(s.get('url',''))]
         if state.deleted(item):
             candidate(item, 'deleted')
         elif not verified_arxiv_date(item):
@@ -610,11 +627,15 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
                         item.first_reported = first_seen
                         item.date_evidence = 'recent_first_seen'
                         progress('recent first seen', article=cursor-len(raw)+offset)
+                    if router:
+                        router.reads[item.identity] = bool(item.body)
                     candidate(item, 'detail_checked')
                     if date_checks is not None:
                         date_checks.append({'source': item.source, 'status': item.date_evidence,
                                             'dated': bool(item.published)})
                 except Exception as exc:
+                    if router:
+                        router.reads[item.identity] = False
                     state.error(today, '文章读取:' + item.url, exc)
                     candidate(item, 'read_failed', error=type(exc).__name__,
                               http=getattr(getattr(exc, 'response', None), 'status_code', None))
@@ -665,8 +686,14 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
             failures = []
             if not verify_finalist(item, reader, provider, state, today, offline=offline or no_ai,
                                    aliases=cfg.get('verification_aliases'), failures=failures):
+                if router:
+                    router.reads[item.identity] = 'unreadable' not in failures
                 audit.count(item, failures[0] if failures else 'evidence_failed')
                 verification_counts['unreadable_or_unverifiable'] += 1
+                rejected.add(item.identity)
+                continue
+            if router and not router.permits(item.url):
+                audit.count(item, 'outside_registry')
                 rejected.add(item.identity)
                 continue
             if ai:
@@ -696,6 +723,8 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
                 rejected.add(item.identity)
                 progress('already covered rejected')
                 continue
+            if router:
+                router.reads[item.identity] = True
             audit.count(item, 'verified')
         if ai and batch:
             verified = [a for a in accepted if a.content_verified and a.identity not in rejected]
@@ -777,7 +806,8 @@ def refill_sections(cfg, rules, exclusions, state, provider, reader, today, prog
                   strict_event_freshness=True, allowed_categories=missing,
                   max_analysis_candidates=budget, max_refill_analysis_candidates=budget,
                   max_category_items=1, max_items=min(len(missing), cfg['max_items'] - len(picks)))
-    candidates = []
+    router = getattr(provider, 'router', None)
+    candidates = (list(new_candidates(router.week, pool, state, today, weekly)) if router else [])
     for label, fetch in supplement_sources(missing, daily.unreadable, cfg, sources, provider,
                                            reader, today, rules):
         try:
@@ -801,6 +831,10 @@ def monthly_competitors(cfg, rules, exclusions, state, provider, reader, today, 
     monthly = dict(cfg, lookback_days=30, windows=dict.fromkeys(cfg['windows'], 30),
                    strict_event_freshness=True, competitors_only=True, max_items=cfg['max_competitor_items'])
     candidates = state.recent(today, 30) + state.candidates()
+    router = getattr(provider, 'router', None)
+    if router:
+        candidates.extend(router.month)
+        cached_only = True
     for spec in sources:
         if (cached_only or not spec.get('enabled', True) or spec.get('kind') == 'search'
                 or spec.get('company') not in cfg['competitors']):
@@ -917,8 +951,14 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
     watch = (major.ReleaseWatch(cfg, today) if plan.get('enabled') and not
              (offline or cached_only or resume or no_ai) and cfg['ai']['enabled'] else None)
     log('phase', name='daily')
+    router = None
+    retention = ((watch or major.ReleaseWatch(cfg,today))
+                 if cfg.get('routing') and plan.get('enabled') else None)
     try:
-        state.prune(today, cfg['lookback_days'], drop_undated=True,
+        if cfg.get('routing') and not offline:
+            router = routing.Router(provider, cfg, sources, today, (reviews or state).db)
+            reader.permits = router.permits
+        state.prune(today, cfg['lookback_days'], release_watch=retention, drop_undated=True,
                     use_first_reported=cfg.get('strict_event_freshness', False),
                     event_days=cfg.get('cross_day_dedup_days', 60))
         if offline:
@@ -947,6 +987,8 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
             scheduled_sites = site_search_ids(sources, today)
             # Within the paid site-search budget, official policy entries lead.
             ordered_sources = sorted(sources, key=lambda s: 0 if (urlsplit(s.get('url', '')).hostname or '').endswith('.gov.cn') else 1)
+            if router:
+                ordered_sources.sort(key=lambda s:s['tier'])
             for source in ordered_sources:
                 if not source.get("enabled", True):
                     continue
@@ -977,6 +1019,11 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
                                                    lookback_days=(max(watch.days, cfg['lookback_days'])
                                                                   if watch and source['kind'] != 'arxiv'
                                                                   else cfg['lookback_days']))
+                        if router:
+                            collected = router.direct(source, collected)
+                            router.week.extend(collected)
+                            if source.get('company'):
+                                router.month.extend(collected)
                         if watch:
                             watch.observe(collected, source['id'])
                         collected = fresh_collection(collected, cfg, today)
@@ -986,6 +1033,8 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
                         items.extend(collected)
                         source_stats.append(source_date_report(source['id'], collected, reader))
                 except Exception as exc:
+                    if router:
+                        router.direct(source, [], type(exc).__name__)
                     state.error(today, "信源:" + source["id"], exc)
                     source_stats.append(source_failure_report(source['id'], 'failed', exc))
                 progress('source complete ' + source['id'], total_candidates=len(items))
@@ -1016,7 +1065,17 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
                     except Exception as exc:
                         state.error(today, "Bing补搜:" + topic, exc)
                         source_stats.append(source_failure_report('bing:' + topic, 'failed', exc))
-            if cfg["search_enabled"]:
+            if cfg["search_enabled"] and router:
+                discovered = router.discover(rules, exclusions)
+                router.week.extend(discovered)
+                router.month.extend(discovered)
+                if watch:
+                    watch.observe(discovered, '定向检索')
+                collected = fresh_collection(discovered, cfg, today)
+                state.retain_candidates(collected, today)
+                items.extend(collected)
+                source_stats.append(source_date_report('registered', collected, reader, discovered))
+            elif cfg["search_enabled"]:
                 search_results = {}
                 topic_queries = {}
                 for topic, query in planned_queries(rules, cfg, today):
@@ -1074,7 +1133,7 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
         supplemental = not offline and not no_ai and cfg['ai']['enabled'] and cfg['search_enabled']
         if watch:
             log('phase', name='major', lookback_days=watch.days)
-            if cfg['search_enabled']:
+            if cfg['search_enabled'] and not router:
                 watch.search(provider, state, reader, audits['daily'], source_stats, source_date_report)
             releases = watch.candidates(audits['daily'], state, picks)
             if releases:
@@ -1122,12 +1181,8 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
         detect_product_launches(picks, provider, state, today, offline=offline, no_ai=no_ai)
         enrich_product_pages(picks, sources, provider, reader, state, today, offline=offline)
         if supplemental and not cached_only and not resume:
-            picks = fill_title_leads(picks, audits['daily'].unreadable, cfg, rules, exclusions,
-                                     state, today, provider, reader)
-        picks.sort(key=lambda a: (ranking_score(a, today, cfg.get('scoring')),
-                                  shortlist_score(a, today, cfg.get('scoring')), a.identity), reverse=True)
-        for item in picks:
-            item.recommendation_score = ranking_score(item, today, cfg.get('scoring'))
+            unreadable = list(router.wx.values()) if router else audits['daily'].unreadable
+            picks = fill_title_leads(picks, unreadable, cfg, rules, exclusions, state, today)
         title_count = sum(a.summary_kind == 'wechat_title' for a in picks)
         progress('公众号标题线索', selected=title_count)
         for item in pool:
@@ -1194,7 +1249,7 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
                 else:
                     state.error(today, "飞书发送", "failed_or_uncertain_requires_review")
                     raise RuntimeError("飞书发送失败或状态未知，详见本地记录")
-        state.prune(today, cfg['lookback_days'], drop_undated=True,
+        state.prune(today, cfg['lookback_days'], release_watch=retention, drop_undated=True,
                     use_first_reported=cfg.get('strict_event_freshness', False),
                     event_days=cfg.get('cross_day_dedup_days', 60))
         logs = root / "logs"
@@ -1222,6 +1277,10 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
         for observation in reader.observations:
             if observation.get('stage') != 'date_parse':
                 log('source_detail', **observation)
+        if router:
+            summary = router.feedback(locals().get('audits', {}), locals().get('picks', []))
+            path = Path(search_path).with_suffix('.metrics.json')
+            path.write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
         log('summary', sources=source_stats, search_calls=provider.calls.get('search', 0),
             search_hits=getattr(provider, 'savings', {}).get('search_hits', 0))
         logs = root / "logs"

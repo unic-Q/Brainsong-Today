@@ -33,17 +33,15 @@ def test_each_live_search_direction_has_four_fixed_and_one_rotating_query():
     assert any('AI眼镜' in query for topic, query in first if topic == '眼镜可穿戴')
 
 
-def test_eight_site_searches_alternate_as_two_disjoint_fours():
+def test_registered_routes_replace_legacy_site_rotations():
     cfg, _, sources = load(ROOT)
-    today = site_search_ids(sources, DAY)
-    tomorrow = site_search_ids(sources, DAY + timedelta(days=1))
-    configured = {source['id'] for source in sources
-                  if source.get('enabled', True) and source['kind'] == 'search'}
-    assert cfg['site_search_limit'] == 4
-    assert len(today) == len(tomorrow) == 4
-    assert today.isdisjoint(tomorrow)
-    assert today | tomorrow == configured
-    assert site_search_ids(sources, DAY + timedelta(days=2)) == today
+    if not cfg.get('routing'):
+        import pytest
+        pytest.skip('注册站点路由搜索已禁用（search.yaml enabled: false）')
+    assert not site_search_ids(sources, DAY)
+    active = {s['id'] for s in sources if s['enabled']}
+    assert all(set(pool) <= active for _,_,pool,_ in cfg['routing']['routes'])
+    assert sum(cfg['routing']['limits'].values()) == 65
 
 
 def test_one_day_search_widens_only_when_dated_results_are_scarce():
@@ -88,7 +86,7 @@ def test_identical_queries_reuse_results_within_one_run():
 
 def test_site_search_widens_once_and_never_counts_old_results_as_fresh():
     cfg, _, sources = load(ROOT)
-    site = next(s for s in sources if s['id'] == 'stdaily')
+    site = dict(id='stdaily',url='https://www.stdaily.com/',query='脑机接口',kind='search')
     class Search:
         def __init__(self): self.calls = []
         def search(self, query, domain='', recency='oneMonth'):

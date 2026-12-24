@@ -49,7 +49,7 @@ def test_pipeline_replenishes_failed_summaries(tmp_path, monkeypatch):
     cfg['search_enabled'] = False
     rows = [Article(f'脑电耳机{"融资" if i%3 == 1 else "新品"}{i}', f'https://example.org/{i}', str(DAY), '测试',
                     summary='脑电耳机支持课堂中的学习状态监测。', category=['行业','资本','政策'][i%3]) for i in range(12)]
-    monkeypatch.setattr(pipeline, 'load', lambda root: (cfg, policy, [{'id': 'test', 'kind': 'html'}]))
+    monkeypatch.setattr(pipeline, 'load', lambda root: (dict(cfg, routing=None), policy, [{'id': 'test', 'kind': 'html'}]))
     monkeypatch.setattr(pipeline, 'api_key', lambda: 'test-no-network')
     monkeypatch.setattr(pipeline, 'collect_source', lambda *args, **kwargs: rows)
     monkeypatch.setattr(pipeline, 'relevance_filter', lambda items, *args: items)

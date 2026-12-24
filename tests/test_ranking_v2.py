@@ -46,7 +46,7 @@ def test_partial_brief_can_send(tmp_path, monkeypatch):
     cfg, policy, _ = load(ROOT)
     cfg['search_enabled'] = False
     a = Article('脑电耳机新品', 'https://example.org/a', str(DAY), '官网', summary='脑电耳机支持课堂中的学习状态监测。')
-    monkeypatch.setattr(pipeline, 'load', lambda root: (cfg, policy, []))
+    monkeypatch.setattr(pipeline, 'load', lambda root: (dict(cfg, routing=None), policy, []))
     monkeypatch.setattr(pipeline, 'api_key', lambda: 'offline-test-key')
     monkeypatch.setattr(pipeline, 'process_candidates', lambda *args, **kwargs: ([a], [a]))
     calls = []

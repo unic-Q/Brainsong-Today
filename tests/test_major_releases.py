@@ -121,7 +121,7 @@ def test_targeted_alternate_and_budget():
 def test_end_to_end_major_release_from_unrelated_brand(tmp_path, monkeypatch):
     cfg = dict(CFG, section_refill={'enabled': False}, competitors={'全域智能': ['全域智能']},
                max_items=1, brain_model_queries=[], overseas_giant_queries=[])
-    monkeypatch.setattr(pipeline, 'load', lambda root: (cfg, POLICY, []))
+    monkeypatch.setattr(pipeline, 'load', lambda root: (dict(cfg, routing=None), POLICY, []))
     monkeypatch.setattr(pipeline, 'api_key', lambda: 'mock')
     monkeypatch.setattr(pipeline, 'queries', lambda *a: [])
     monkeypatch.setattr(pipeline, 'competitor_queries', lambda *a: ['Omni-EEG'])

@@ -1,0 +1,135 @@
+from datetime import date
+from pathlib import Path
+import sqlite3
+
+import httpx
+import pytest
+from brainsong.routing import Router, MAX, WX
+from brainsong.pipeline import load
+from brainsong.provider import OfficialGLM
+from brainsong.search_log import web_search
+from brainsong.model import Article
+from brainsong.collect import Reader
+
+ROOT=Path(__file__).resolve().parents[1]
+DAY=date(2026,12,21)
+
+def setup(rows=(),db=None):
+    cfg,policy,sites=load(ROOT)
+    cfg['routing']['engine']='search_std'  # compatibility with the original adapter
+    requests=[]
+    def reply(request):
+        import json
+        requests.append(json.loads(request.content))
+        return httpx.Response(200,json={'search_result':list(rows)})
+    provider=OfficialGLM('offline',client=httpx.Client(transport=httpx.MockTransport(reply)))
+    return Router(provider,cfg,sites,DAY,db or sqlite3.connect(':memory:')),policy,requests
+
+def test_daily_caps_language_and_registry():
+    router,p,requests=setup()
+    router.discover(p['rules'],p['exclude'])
+    assert len(requests)==57
+    assert router.spent()==dict(router.calls)
+    assert sum('search_domain_filter' not in r for r in requests)==12
+    assert all(r['search_engine']=='search_std' and
+               ('search_domain_filter' not in r or r['search_domain_filter'] in router.allow|{WX}) for r in requests)
+    assert all(r['search_recency_filter']!='oneDay' for r in requests)
+    assert sum(r.get('search_domain_filter')==WX for r in requests)*100<=15*len(requests)
+    for k in MAX:
+        assert router.calls[k]<=MAX[k]
+    assert web_search(router.provider,'brain','unknown.test',topic='产品页')==[]
+    assert router.lookup('核心','海外','neurotech','混合 EEG')==[]
+    for i in range(10):
+        web_search(router.provider,'EEG test '+str(i),topic='test')
+    assert len(requests)<=65
+    other,_,again=setup(db=router.db)
+    other.discover(p['rules'],p['exclude'])
+    assert len(again)==0
+    assert sum(other.spent().values())==len(requests)
+
+def test_foreign_result_and_retry():
+    router,_,requests=setup([dict(title='EEG',link='https://wrong.test/news'),
+                              dict(title='EEG',link='https://techcrunch.com.evil.test/'),
+                              dict(title='EEG',link='https://techcrunch.com/news')])
+    result=router.lookup('核心','海外','techcrunch','EEG')
+    assert len(result)==1
+    second,_,calls=setup(db=router.db)
+    assert second.lookup('核心','海外','techcrunch','EEG')==result
+    assert calls==[]
+    reader=Reader()
+    reader.permits=router.permits
+    with pytest.raises(ValueError,match='信源库'):
+        reader.raw('https://not-registered.test/')
+    reader.client.close()
+
+def test_private_budget_failure_and_wx_cap():
+    router,policy,_=setup()
+    assert not router.reserve('机动','微信')
+    for i in range(6):
+        assert router.reserve('核心','海外')
+    assert router.reserve('机动','微信')
+    assert not router.reserve('机动','微信')
+    assert router.spent()['机动']==1
+    router.provider.search_overdue=True
+    for i in range(7):
+        router.unique.add(str(i))
+        link='https://mp.weixin.qq.com/s?__biz=MzA3MzI4MjgzMw==&mid=123&idx='+str(i)+'&sn='+'a'*32
+        router.queue_wx(Article('研究团队正式发布新一代脑电大模型',link,str(DAY),'机器之心',date_evidence='search'))
+    router.discover(policy['rules'],policy['exclude'])
+    assert len(router.wx)==1
+
+def test_origin_feedback_and_failover():
+    router,p,requests=setup()
+    router.direct(router.sites['meta-repos'],[],'HTTPStatusError')
+    router.record('term:techcrunch:EEG',empty=3)
+    router.target('核心','海外',['techcrunch','spectrum'],'EEG',protected=True)
+    assert requests[0]['search_domain_filter']=='spectrum.ieee.org'
+    router.discover(p['rules'],p['exclude'])
+    assert any(r['search_query']=='Meta EEG' for r in requests)
+
+def test_charge_1113_stops_requests():
+    router,p,requests=setup()
+    def fail(request):
+        requests.append(1)
+        return httpx.Response(429,json={'error':{'code':'1113'}})
+    router.provider.client=httpx.Client(transport=httpx.MockTransport(fail))
+    router.discover(p['rules'],p['exclude'])
+    assert len(requests)==router.provider.calls['search']==1
+    assert router.provider.search_overdue
+
+
+def test_feedback_uses_read_attempts_only():
+    router,_,_=setup()
+    rows=[Article('EEG study '+str(i),'https://techcrunch.com/'+str(i),str(DAY),'TechCrunch') for i in range(10)]
+    router.direct(router.sites['techcrunch'],rows)
+    router.reads[rows[0].identity]=False
+    router.feedback({},[])
+    assert router.history('site:techcrunch')['bad']==1
+    assert router.rank('techcrunch','EEG')>router.rank('spectrum','EEG')
+
+
+def test_pubmed_citation_not_incidental_date():
+    from brainsong.collect import parse_listing
+    spec = dict(id='pubmed', name='PubMed', url='https://pubmed.ncbi.nlm.nih.gov/',
+                links='a.docsum-title', container='article')
+    html = """<article><a class="docsum-title" href="/101/">EEG foundation model</a>
+      <span class="docsum-journal-citation">Brain. 2026 Dec 19; 85:1</span>
+      <p>Enrolment started 2024-01-01</p></article>"""
+    assert parse_listing(html, spec)[0].published == '2026-12-19'
+    assert not parse_listing(html.replace(' Dec 19',' Dec'),spec)[0].published
+
+
+def test_prune_preserves_registered_release_but_not_expired_ordinary():
+    from brainsong.major import ReleaseWatch
+    from brainsong.state import State
+    cfg,_,_=load(ROOT)
+    db=State(':memory:')
+    repo=Article('Meta 新建代码仓库 universal brain','https://github.com/facebookresearch/universal-brain',
+                 '2026-12-09','Meta',summary='Universal Brain Model for EEG',date_evidence='repository_created')
+    normal=Article('一般资讯','https://example.com/article','2026-12-09','媒体')
+    db.save(repo)
+    db.save(normal)
+    db.prune(DAY,3,release_watch=ReleaseWatch(cfg,DAY))
+    assert db.cached(repo) and not db.deleted(repo)
+    assert db.deleted(normal)
+    db.close()

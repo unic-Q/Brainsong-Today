@@ -1,4 +1,4 @@
-# Important specialist discovery source. Relevance still uses the shared rules/AI.
+# Active direct sources. See docs/source-audit.md for probe results.
 - id: bciwiki
   name: BCIwiki 脑机百科
   url: https://bciwiki.com/feed/
@@ -8,6 +8,8 @@
   specialist: true
   enabled: true
   category: 行业
+  tier: 3
+  region: 国内
 - id: bciwiki-policy
   name: BCIwiki 脑机百科·政策
   url: https://bciwiki.com/section/policy/
@@ -16,6 +18,8 @@
   specialist: true
   enabled: true
   category: 政策
+  tier: 3
+  region: 国内
 - id: bciwiki-funding
   name: BCIwiki 脑机百科·融资
   url: https://bciwiki.com/section/funding/
@@ -25,31 +29,19 @@
   enabled: true
   category: 资本
   allow_recent_without_date: true
-- id: stdaily
-  name: 科技日报·中国科技网
-  url: https://www.stdaily.com/
-  kind: search
-  search_rotation_group: 0
+  tier: 3
+  region: 国内
+- id: brainco-bciwiki
+  name: 脑机百科·强脑科技
+  company: BrainCo
+  url: https://bciwiki.com/source/强脑科技/
+  kind: html
+  links: a[href*="/item/"]
+  type: 垂直媒体
   category: 行业
   enabled: true
-  query: 脑机接口 脑电 耳机 教育 睡眠
-- id: kepuchina
-  name: 科普中国
-  url: https://www.kepuchina.cn/
-  kind: search
-  search_rotation_group: 1
-  category: 行业
-  enabled: true
-  query: 脑机接口 脑电 耳机 科普
-- id: deeptech
-  name: DeepTech·MIT科技评论中文网
-  url: https://www.mittrchina.com/
-  kind: search
-  search_rotation_group: 1
-  category: 行业
-  enabled: true
-  query: 脑机接口 脑电 神经科技 耳机
-  status: deeptechchina.com跳转至此；静态首页无文章列表，保留站内搜索
+  tier: 3
+  region: 国内
 - id: ithome
   name: IT之家
   url: https://www.ithome.com/rss/
@@ -57,6 +49,8 @@
   type: 行业媒体
   enabled: true
   category: 行业
+  tier: 3
+  region: 国内
 - id: qbitai
   name: 量子位
   url: https://www.qbitai.com/feed
@@ -64,6 +58,30 @@
   type: 行业媒体
   enabled: true
   category: 行业
+  tier: 3
+  region: 国内
+- id: 36kr
+  name: 36氪
+  url: https://www.36kr.com/feed
+  kind: feed
+  type: 行业媒体
+  enabled: true
+  category: 行业
+  tier: 3
+  region: 国内
+- id: jiqizhixin
+  # 全站对非浏览器客户端返回 JS 壳页，无法直连采集；登记本源仅供
+  # 豆包路由搜索定向检索（www.jiqizhixin.com 实测召回良好）。
+  name: 机器之心
+  url: https://www.jiqizhixin.com/
+  kind: html
+  links: a[href^='/articles/']
+  allow_empty_listing: true
+  type: 行业媒体
+  enabled: true
+  category: 行业
+  tier: 3
+  region: 国内
 - id: zhidx
   name: 智东西
   url: https://zhidx.com/
@@ -73,6 +91,8 @@
   enabled: true
   category: 行业
   allow_recent_without_date: true
+  tier: 3
+  region: 国内
 - id: verge
   name: The Verge
   url: https://www.theverge.com/rss/index.xml
@@ -81,6 +101,8 @@
   enabled: true
   reference: https://github.com/datawhalechina/omni-info-radar/blob/main/config/config.yaml
   category: 行业
+  tier: 3
+  region: 海外
 - id: neurable
   name: Neurable
   url: https://www.neurable.com/newsroom
@@ -92,6 +114,8 @@
   enabled: true
   category: 行业
   allow_recent_without_date: true
+  tier: 1
+  region: 海外
 - id: emotiv
   name: EMOTIV
   url: https://www.emotiv.com/blog
@@ -102,6 +126,8 @@
   enabled: true
   category: 行业
   allow_recent_without_date: true
+  tier: 1
+  region: 海外
 - id: muse
   name: Muse
   url: https://choosemuse.com/blogs/news.atom
@@ -110,17 +136,8 @@
   type: 企业官网
   enabled: true
   category: 行业
-- id: sennheiser
-  name: Sennheiser
-  url: https://newsroom.sennheiser.com/
-  kind: search
-  search_rotation_group: 1
-  links: a[href]
-  type: 企业官网
-  enabled: true
-  status: 页面可访问；文章列表响应不稳定
-  category: 行业
-  query: Sennheiser 脑电 耳机 新品
+  tier: 1
+  region: 海外
 - id: gov
   name: 中国政府网·最新政策
   url: https://www.gov.cn/zhengce/zuixin/ZUIXINZHENGCE.json
@@ -128,6 +145,8 @@
   category: 政策
   type: 政府官网
   enabled: true
+  tier: 1
+  region: 国内
 - id: moe
   name: 教育部·中央文件
   url: https://www.moe.gov.cn/jyb_xxgk/moe_1777/moe_1778/
@@ -136,6 +155,8 @@
   category: 政策
   type: 政府官网
   enabled: true
+  tier: 1
+  region: 国内
 - id: stcn
   name: 证券时报·创投
   url: https://www.stcn.com/chuangtou/index.html
@@ -145,6 +166,8 @@
   enabled: true
   category: 资本
   allow_recent_without_date: true
+  tier: 3
+  region: 国内
 - id: pedaily
   name: 投资界
   url: https://www.pedaily.cn/
@@ -152,7 +175,11 @@
   links: a[href*='news.pedaily.cn/']
   type: 财经媒体
   enabled: true
-  category: 行业
+  category: 资本
+  tier: 3
+  region: 国内
+  extra_hosts:
+  - news.pedaily.cn
 - id: nimbus
   name: Nimbus BCI Digest
   url: https://www.nimbusbci.com/blog
@@ -161,6 +188,8 @@
   type: 垂直媒体
   enabled: true
   category: 行业
+  tier: 3
+  region: 海外
 - id: bciintel
   name: BCI Intel
   url: https://bciintel.com/news/
@@ -170,66 +199,120 @@
   enabled: true
   category: 行业
   allow_recent_without_date: true
+  tier: 3
+  region: 海外
 - id: arxiv
   name: arXiv
   url: https://export.arxiv.org/api/query
   kind: arxiv
-  query: '((cat:q-bio.NC OR cat:cs.HC OR cat:eess.SP OR cat:cs.LG) AND (all:"EEG" OR all:"ear-EEG" OR all:"brain-computer interface")) OR all:"universal brain model" OR all:"brain foundation model" OR all:"neural foundation model" OR all:"foundation model for brain signals"'
+  query: ((cat:q-bio.NC OR cat:cs.HC OR cat:eess.SP OR cat:cs.LG) AND (all:"EEG" OR all:"ear-EEG" OR all:"brain-computer interface")) OR all:"universal brain model" OR all:"brain foundation model" OR all:"neural
+    foundation model" OR all:"foundation model for brain signals"
   type: 学术平台
   enabled: true
   category: 学术
-- id: 36kr
-  name: 36氪
-  url: https://36kr.com/feed
-  kind: search
-  search_rotation_group: 0
-  type: 行业媒体
-  enabled: true
-  status: 返回安全检测页；保留搜索补充
+  tier: 2
+  region: 海外
+  extra_hosts:
+  - arxiv.org
+  - rss.arxiv.org
+- id: techcrunch
+  name: TechCrunch
+  group: 科技新闻
+  url: https://techcrunch.com/feed/
+  kind: feed
   category: 行业
-  query: 36氪 脑电 耳机 新品
-- id: brainco
-  name: BrainCo 强脑科技
-  url: https://www.brainco.cn/news/
-  kind: search
-  search_rotation_group: 1
-  type: 企业官网
   enabled: true
-  status: 静态响应没有新闻条目；保留公司名搜索
+  tier: 3
+  region: 海外
+- id: spectrum
+  name: IEEE Spectrum
+  group: 科技新闻
+  url: https://spectrum.ieee.org/feeds/feed.rss
+  kind: feed
   category: 行业
-  query: BrainCo 强脑科技 脑电 耳机 新品
-- id: sony
-  name: Sony 新闻中心
-  url: https://www.sony.com/en/SonyInfo/News/Press/
-  kind: search
-  search_rotation_group: 0
-  type: 企业官网
   enabled: true
-  status: HTTP 403；未接入
+  tier: 3
+  region: 海外
+- id: microsoft-research
+  name: Microsoft Research
+  group: 大厂博客
+  url: https://www.microsoft.com/en-us/research/feed/
+  kind: feed
   category: 行业
-  query: Sony 新闻中心 脑电 耳机 新品
-- id: nmpa
-  name: 国家药品监督管理局
-  url: https://www.nmpa.gov.cn/
-  kind: search
-  search_rotation_group: 0
+  enabled: true
+  tier: 2
+  region: 海外
+- id: deepmind
+  name: Google DeepMind
+  group: 大厂博客
+  url: https://deepmind.google/blog/rss.xml
+  kind: feed
+  category: 行业
+  enabled: true
+  tier: 2
+  region: 海外
+- id: nature-neuro
+  name: Nature Neuroscience
+  group: 学术论文
+  url: https://www.nature.com/neuro.rss
+  kind: feed
+  category: 学术
+  enabled: true
+  tier: 2
+  region: 海外
+- id: neurosity
+  name: Neurosity
+  group: 产品更新
+  url: https://neurosity.co/blog
+  kind: html
+  links: a[href*='/blog/']
+  company: Neurosity
+  category: 行业
+  enabled: true
+  tier: 1
+  region: 海外
+- id: brainflow
+  name: BrainFlow版本更新
+  group: 产品更新
+  url: https://github.com/brainflow-dev/brainflow/releases.atom
+  kind: feed
+  category: 行业
+  enabled: true
+  tier: 2
+  region: 海外
+- id: miit-wap
+  name: 工信部·政务公开移动版
+  group: 政策资讯
+  url: https://wap.miit.gov.cn/zwgk/
+  kind: html
+  links: a[href*='/art/']
   category: 政策
   enabled: true
-  query: 脑机接口 脑电 神经数据 医疗器械 指导原则
-# Entries below passed list + one article-page reading on 2026-09-17.
-# Group is discovery organization, not the final brief's category or relevance.
-- {id: audio52, name: 我爱音频网, group: 科技新闻, url: 'https://www.52audio.com/feed', kind: feed, category: 行业, enabled: false, status: 2026-12-17 起持续返回404，暂停}
-- {id: techcrunch, name: TechCrunch, group: 科技新闻, url: 'https://techcrunch.com/feed/', kind: feed, category: 行业, enabled: true}
-- {id: spectrum, name: IEEE Spectrum, group: 科技新闻, url: 'https://spectrum.ieee.org/feeds/feed.rss', kind: feed, category: 行业, enabled: true}
-- {id: microsoft-research, name: Microsoft Research, group: 大厂博客, url: 'https://www.microsoft.com/en-us/research/feed/', kind: feed, category: 行业, enabled: true}
-- {id: deepmind, name: Google DeepMind, group: 大厂博客, url: 'https://deepmind.google/blog/rss.xml', kind: feed, category: 行业, enabled: false, status: 未确认足够直接的脑电内容，暂留候选}
-- {id: nature-neuro, name: Nature Neuroscience, group: 学术论文, url: 'https://www.nature.com/neuro.rss', kind: feed, category: 学术, enabled: true}
-- {id: neurosity, name: Neurosity, group: 产品更新, url: 'https://neurosity.co/blog', kind: html, links: "a[href*='/blog/']", company: Neurosity, category: 行业, enabled: true}
-- {id: brainflow, name: BrainFlow版本更新, group: 产品更新, url: 'https://github.com/brainflow-dev/brainflow/releases.atom', kind: feed, category: 行业, enabled: true}
-- {id: miit-wap, name: 工信部·政务公开移动版, group: 政策资讯, url: 'https://wap.miit.gov.cn/zwgk/', kind: html, links: "a[href*='/art/']", category: 政策, enabled: true}
-- {id: chinaventure, name: 投中网, group: 融资来源, url: 'https://www.chinaventure.com.cn/', kind: html, links: "a[href*='/news/']", category: 行业, enabled: true}
-- {id: eastmoney, name: 东方财富·财经, group: 融资来源, url: 'https://finance.eastmoney.com/', kind: html, links: "a[href*='finance.eastmoney.com/a/']", category: 行业, enabled: true}
-
+  tier: 1
+  region: 国内
+  extra_hosts:
+  - wap.miit.gov.cn
+  - www.miit.gov.cn
+- id: chinaventure
+  name: 投中网
+  group: 融资来源
+  url: https://www.chinaventure.com.cn/
+  kind: html
+  links: a[href*='/news/']
+  category: 资本
+  enabled: true
+  tier: 3
+  region: 国内
+- id: eastmoney
+  name: 东方财富·财经
+  group: 融资来源
+  url: https://finance.eastmoney.com/
+  kind: html
+  links: a[href*='finance.eastmoney.com/a/']
+  category: 资本
+  enabled: true
+  tier: 3
+  region: 国内
 - id: emotionhelper
   name: 零唯一思官网
   company: 零唯一思
@@ -238,77 +321,66 @@
   type: 企业官网
   category: 行业
   enabled: true
-
+  tier: 1
+  region: 国内
 - id: omni-news
   name: 全域智能官网动态
   company: 全域智能
   url: https://omni-intel.cn/
   kind: html
-  links: 'a[href^="https://mp.weixin.qq.com/s/"]'
+  links: a[href^="https://mp.weixin.qq.com/s/"]
   type: 企业官网
   category: 行业
   enabled: true
-
+  tier: 1
+  region: 国内
+  wechat_listing: true
 - id: insidebrain-news
   name: 岩思类脑新闻
   company: 岩山科技
   url: https://news.insidebrain.com/news/
   kind: html
-  links: 'a[href^="https://news.insidebrain.com/news/"]'
+  links: a[href^="https://news.insidebrain.com/news/"]
   type: 企业官网
   category: 行业
   enabled: true
-
+  tier: 1
+  region: 国内
 - id: frenz-news
   name: FRENZ 官方博客
   company: Earable Neuroscience
   url: https://frenzband.com/pages/blogs
   kind: html
-  links: 'a[href^="/blogs/knowledge/"]:not(:empty)'
+  links: a[href^="/blogs/knowledge/"]:not(:empty)
   type: 企业官网
   category: 行业
   enabled: true
-
+  tier: 1
+  region: 海外
 - id: flowtime-news
   name: Flowtime 官方新闻
   company: 回车科技
   url: https://www.meetflowtime.com/blogs/news
   kind: html
-  links: 'a[href^="/blogs/news/"]'
+  links: a[href^="/blogs/news/"]
   type: 企业官网
   category: 行业
   enabled: true
-
-- id: muse-blog
-  name: Muse 官方新闻列表
-  company: Muse
-  url: https://choosemuse.com/blogs/news
-  kind: html
-  links: 'a[href^="/blogs/news/"]:not([href*="/tagged/"])'
-  type: 企业官网
-  category: 行业
-  enabled: true
-
-- id: brainco-bciwiki
-  name: 脑机百科·强脑科技
-  company: BrainCo
-  url: https://bciwiki.com/source/强脑科技/
-  kind: html
-  links: 'a[href*="/item/"]'
-  type: 垂直媒体
-  category: 行业
-  enabled: true
-
+  tier: 1
+  region: 海外
 - id: rouling-pitchhub
   name: 36氪项目库·柔灵科技
   company: 柔灵科技
   url: https://pitchhub.36kr.com/project/1678511003644934
   kind: html
-  links: 'a[href*="36kr.com/p/"], a[href*="36kr.com/newsflashes/"]'
+  links: a[href*="36kr.com/p/"], a[href*="36kr.com/newsflashes/"]
   type: 财经媒体
   category: 行业
   enabled: true
-
+  tier: 3
+  region: 国内
+  extra_hosts:
+  - 36kr.com
 - id: brainco-official
   name: 强脑科技中文新闻中心
   company: BrainCo
@@ -317,7 +389,8 @@
   type: 企业官网
   category: 行业
   enabled: true
-
+  tier: 1
+  region: 国内
 - id: neurodance-official
   name: 神舞科技官方新闻
   company: 神舞科技
@@ -326,52 +399,266 @@
   type: 企业官网
   category: 行业
   enabled: true
-
-- id: zsnews-neurodance
-  name: 中山网·神舞科技
-  company: 神舞科技
-  url: 'https://www.zsnews.cn/news/search/index.html?keywords=神舞科技'
-  kind: html
-  links: '.sc-t a[href*="/view/cateid/"]'
-  detail_context: true
-  type: 地方媒体
-  category: 行业
-  enabled: false
-  status: 2026-12-17 起返回405，站点接口变更，暂停
-
+  tier: 1
+  region: 国内
+  wechat_listing: true
 - id: zhongshan-science
   name: 中山市科技局·科技动态
   company: 神舞科技
   url: https://kj.zs.gov.cn/zwgk/kjdt/index.html
   kind: html
-  links: 'a[href*="/content/post_"]'
+  links: a[href*="/content/post_"]
   type: 政府官网
   category: 行业
   enabled: true
-
+  tier: 1
+  region: 国内
 - id: rouling-official
   name: 柔灵科技中文官网
   company: 柔灵科技
   url: https://www.flexolinkai.com/pc/pc-ch/index.html
   kind: html
-  links: 'a[href^="https://mp.weixin.qq.com/s/"]'
+  links: a[href^="https://mp.weixin.qq.com/s/"]
   type: 企业官网
   category: 行业
   enabled: true
-
+  tier: 1
+  region: 国内
+  wechat_listing: true
 - id: rouling-app
   name: App Store·小柔享睡
   company: 柔灵科技
-  url: 'https://itunes.apple.com/lookup?id=6443616810&country=cn'
+  url: https://itunes.apple.com/lookup?id=6443616810&country=cn
   kind: app_store
   type: 应用商店
   category: 行业
   enabled: true
-
-# 只查询官方组织的公开新仓库或模型，不按更新时间推断首发。
-- {id: meta-repos, name: Meta, kind: github_org, owner: facebookresearch, url: 'https://api.github.com/orgs/facebookresearch/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}
-- {id: meta-models, name: Meta, kind: hf_models, owner: facebook, url: 'https://huggingface.co/api/models?author=facebook&sort=createdAt&direction=-1&limit=50', enabled: true}
-- {id: deepmind-repos, name: Google DeepMind, kind: github_org, owner: google-deepmind, url: 'https://api.github.com/orgs/google-deepmind/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}
-- {id: microsoft-repos, name: Microsoft, kind: github_org, owner: microsoft, url: 'https://api.github.com/orgs/microsoft/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}
-- {id: baidu-repos, name: 百度, kind: github_org, owner: baidu, url: 'https://api.github.com/orgs/baidu/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}
-- {id: tencent-repos, name: 腾讯, kind: github_org, owner: Tencent, url: 'https://api.github.com/orgs/Tencent/repos?type=public&sort=created&direction=desc&per_page=50', enabled: true}
+  tier: 1
+  region: 国内
+  extra_hosts:
+  - apps.apple.com
+- id: meta-repos
+  name: Meta
+  kind: github_org
+  owner: facebookresearch
+  url: https://api.github.com/orgs/facebookresearch/repos?type=public&sort=created&direction=desc&per_page=50
+  enabled: true
+  tier: 2
+  region: 海外
+  extra_hosts:
+  - github.com
+  - raw.githubusercontent.com
+- id: deepmind-repos
+  name: Google DeepMind
+  kind: github_org
+  owner: google-deepmind
+  url: https://api.github.com/orgs/google-deepmind/repos?type=public&sort=created&direction=desc&per_page=50
+  enabled: true
+  tier: 2
+  region: 海外
+  extra_hosts:
+  - github.com
+  - raw.githubusercontent.com
+- id: microsoft-repos
+  name: Microsoft
+  kind: github_org
+  owner: microsoft
+  url: https://api.github.com/orgs/microsoft/repos?type=public&sort=created&direction=desc&per_page=50
+  enabled: true
+  tier: 2
+  region: 海外
+  extra_hosts:
+  - github.com
+  - raw.githubusercontent.com
+- id: baidu-repos
+  name: 百度
+  kind: github_org
+  owner: baidu
+  url: https://api.github.com/orgs/baidu/repos?type=public&sort=created&direction=desc&per_page=50
+  enabled: true
+  tier: 2
+  region: 国内
+  extra_hosts:
+  - github.com
+  - raw.githubusercontent.com
+- id: tencent-repos
+  name: 腾讯
+  kind: github_org
+  owner: Tencent
+  url: https://api.github.com/orgs/Tencent/repos?type=public&sort=created&direction=desc&per_page=50
+  enabled: true
+  tier: 2
+  region: 国内
+  extra_hosts:
+  - github.com
+  - raw.githubusercontent.com
+- id: meta-fb
+  name: Meta Newsroom
+  url: https://about.fb.com/news/feed/
+  kind: feed
+  category: 行业
+  enabled: true
+  tier: 1
+  region: 海外
+- id: apple-ml
+  name: Apple Machine Learning Research
+  url: https://machinelearning.apple.com/rss.xml
+  kind: feed
+  category: 学术
+  enabled: true
+  tier: 2
+  region: 海外
+- id: neuralink
+  name: Neuralink
+  url: https://neuralink.com/updates/
+  kind: html
+  category: 行业
+  links: a[href*="/updates/"]
+  enabled: true
+  tier: 1
+  region: 海外
+  allow_recent_without_date: true
+- id: pubmed
+  name: PubMed
+  url: https://pubmed.ncbi.nlm.nih.gov/?term=%28EEG+OR+brain-computer+interface%29&sort=date&size=50
+  kind: html
+  category: 学术
+  links: a.docsum-title
+  enabled: true
+  tier: 2
+  region: 海外
+  allow_recent_without_date: true
+  container: article
+- id: biorxiv
+  name: bioRxiv
+  url: https://connect.biorxiv.org/biorxiv_xml.php?subject=neuroscience
+  kind: feed
+  category: 学术
+  enabled: true
+  tier: 2
+  region: 海外
+  extra_hosts:
+  - www.biorxiv.org
+- id: neurotech
+  name: Neurotech Reports
+  url: https://neurotechreports.com/news
+  kind: html
+  category: 行业
+  links: a[href*="/news/"]
+  enabled: true
+  tier: 3
+  region: 海外
+  allow_recent_without_date: true
+- id: mitreview
+  name: MIT Technology Review
+  url: https://www.technologyreview.com/feed/
+  kind: feed
+  category: 行业
+  enabled: true
+  tier: 3
+  region: 海外
+- id: leiphone
+  name: 雷峰网
+  url: https://www.leiphone.com/
+  kind: html
+  category: 行业
+  links: a[href*="/category/"]
+  enabled: true
+  tier: 3
+  region: 国内
+  allow_recent_without_date: true
+- id: cyzone
+  name: 创业邦
+  url: https://www.cyzone.cn/
+  kind: html
+  category: 资本
+  links: a[href*="/article/"]
+  enabled: true
+  tier: 3
+  region: 国内
+  allow_recent_without_date: true
+- id: prnews
+  name: PR Newswire
+  url: https://www.prnewswire.com/rss/health-latest-news/health-latest-news-list.rss
+  kind: feed
+  category: 资本
+  enabled: true
+  tier: 3
+  region: 海外
+- id: most
+  name: 科技部
+  url: https://www.most.gov.cn/kjbgz/
+  kind: html
+  category: 政策
+  links: a[href*="/t20"]
+  enabled: true
+  tier: 1
+  region: 国内
+- id: beijing
+  name: 北京市政府
+  url: https://www.beijing.gov.cn/zhengce/zhengcefagui/
+  kind: html
+  category: 政策
+  links: a[href*="/t20"]
+  enabled: true
+  tier: 1
+  region: 国内
+- id: shanghai
+  name: 上海市科委
+  url: https://stcsm.sh.gov.cn/zwgk/ghjh/
+  kind: html
+  category: 政策
+  links: a[href*=".html"]
+  enabled: true
+  tier: 1
+  region: 国内
+  extra_hosts:
+  - stcsm.sh.gov.cn
+  - www.shanghai.gov.cn
+  - xxgk.sh.gov.cn
+- id: openalex
+  name: OpenAlex
+  url: https://api.openalex.org/works?search=EEG%20foundation%20model&sort=publication_date:desc&per-page=25&select=title,publication_date,doi,id,primary_location&filter=from_publication_date:{start},to_publication_date:{end}&mailto=brainsong@example.com
+  kind: openalex
+  category: 学术
+  enabled: true
+  tier: 2
+  region: 海外
+  extra_hosts:
+  - openalex.org
+- id: brain-lab
+  name: BrainGate
+  url: https://www.braingate.org/feed/
+  kind: feed
+  category: 学术
+  enabled: true
+  tier: 2
+  region: 海外
+- id: cls-alt
+  name: 财联社
+  url: https://www.cls.cn/
+  kind: html
+  category: 资本
+  links: a[href*="/detail/"]
+  enabled: true
+  tier: 3
+  region: 国内
+  allow_recent_without_date: true
+- id: lab-ubm
+  name: Meta Universal Brain Model
+  url: https://github.com/facebookresearch/universal-brain/commits/main.atom
+  kind: feed
+  category: 学术
+  enabled: true
+  tier: 2
+  region: 海外
+- id: mit-lab
+  name: MIT News Neuroscience
+  url: https://news.mit.edu/rss/topic/neuroscience
+  kind: feed
+  category: 学术
+  enabled: true
+  tier: 2
+  region: 海外
+  extra_hosts:
+  - news.mit.edu
