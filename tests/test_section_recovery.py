@@ -208,7 +208,7 @@ def test_report_integrates_three_windows_without_network(tmp_path, monkeypatch):
             return {'summary': payload['evidence']}
         raise AssertionError('unexpected call')
 
-    monkeypatch.setattr(pipeline, 'load', lambda root: (cfg, policy, []))
+    monkeypatch.setattr(pipeline, 'load', lambda root: (dict(cfg, routing=None), policy, []))
     monkeypatch.setattr(pipeline, 'api_key', lambda: 'mock')
     monkeypatch.setattr(pipeline, 'queries', lambda *a: [('核心', 'daily')])
     monkeypatch.setattr(pipeline, 'bing_news', lambda *a, **kw: [])
@@ -218,13 +218,12 @@ def test_report_integrates_three_windows_without_network(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, 'detect_product_launches', lambda *a, **kw: None)
     monkeypatch.setattr(pipeline, 'enrich_product_pages', lambda *a, **kw: None)
     result = pipeline.run(tmp_path, DAY)
-    assert result['items'] == 2 and not result['sent']
+    assert result['items'] == 3 and not result['sent']
     out = Path(result['report']).parent
     report = (out / 'brief.md').read_text(encoding='utf-8')
-    assert pages['today'][0] in report and pages['month'][0] in report
-    assert pages['week'][0] not in report
-    assert report.count('近7天补录') == 0 and report.count('近30天补录') == 1
+    assert all(r[0] in report for r in pages.values())
+    assert report.count('近7天补录') == report.count('近30天补录') == 1
     stats = json.loads((out / 'selection.json').read_text(encoding='utf-8'))
-    assert stats['final'] == {'行业': 2, '学术': 0, '资本': 0, '政策': 0}
+    assert stats['final'] == {'行业': 2, '学术': 0, '资本': 1, '政策': 0}
     assert stats['competitor_items'] == 1
-    assert '资本 1 条' not in (out / 'selection.md').read_text(encoding='utf-8')
+    assert '资本 1 条' in (out / 'selection.md').read_text(encoding='utf-8')

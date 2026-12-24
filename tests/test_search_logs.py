@@ -132,7 +132,7 @@ def test_arxiv_fallback_and_feed_before_date_filter(tmp_path):
 
 def test_pipeline_search_to_decision(tmp_path, monkeypatch):
     cfg = dict(CFG, competitors={}, section_refill={'enabled': False})
-    monkeypatch.setattr(pipeline, 'load', lambda root: (cfg, POLICY, []))
+    monkeypatch.setattr(pipeline, 'load', lambda root: (dict(cfg, routing=None), POLICY, []))
     monkeypatch.setattr(pipeline, 'api_key', lambda: KEY)
     monkeypatch.setattr(pipeline, 'queries', lambda *args: [])
     monkeypatch.setattr(OfficialGLM, 'search', lambda *args, **kwargs: [

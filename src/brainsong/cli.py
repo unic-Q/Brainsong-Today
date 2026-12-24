@@ -66,7 +66,7 @@ def main():
             print("密钥已加密保存，未调用 API。")
             return
         if args.check_api:
-            cfg, _, _ = load(args.root)
+            cfg, _, sources = load(args.root)
             key = api_key() or prompt_key()
             if not key:
                 parser.error('需要智谱 API Key 才能测试')
@@ -75,6 +75,17 @@ def main():
 
             def check_search():
                 with session(Path(args.root), today, key, check_api=True):
+                    if cfg.get('routing'):
+                        from .routing import Router
+                        ledger = State(str(args.state or Path(args.root)/'state/brainsong.sqlite3')+'.preview.sqlite3')
+                        try:
+                            router = Router(provider,cfg,sources,today,ledger.db)
+                            result = router.lookup('机动','国内','bciwiki','脑电耳机')
+                            if not provider.calls['search'] or provider.diagnostics:
+                                raise RuntimeError('无可用的搜索测试结果')
+                            return result
+                        finally:
+                            ledger.close()
                     return web_search(provider, '脑电耳机', recency='oneDay', topic='接口测试')
 
             try:
@@ -117,7 +128,9 @@ def main():
             state = State(path)
             try:
                 before = state.db.execute('SELECT count(*) FROM candidate_inputs').fetchone()[0]
-                state.prune(today, cfg['lookback_days'], drop_undated=True,
+                from .major import ReleaseWatch
+                watch = ReleaseWatch(cfg,today) if cfg.get('major_releases',{}).get('enabled') else None
+                state.prune(today, cfg['lookback_days'], release_watch=watch, drop_undated=True,
                             use_first_reported=cfg.get('strict_event_freshness', False))
                 after = state.db.execute('SELECT count(*) FROM candidate_inputs').fetchone()[0]
             finally:

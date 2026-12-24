@@ -11,3 +11,15 @@ title_leads:
     MzA3MzI4MjgzMw==: 机器之心
     MzIzNjc1NzUzMw==: 量子位
     MzI3MTA0MTk1MA==: 新智元
+    MzkxODcyNjI5Mw==: 神舞科技官方新闻
+    MjM5MTg4NjM2MQ==: 北京师范大学
+    MzA5MDgxMjc4NQ==: 齐鲁工业大学活力计算
+    MzA4NDYxNTExMQ==: 浙江大学医学院附属精神卫生中心
+    Mzg4MzYzNDgwMQ==: 脑机接口社区
+    MzU0NTc5NDM1NQ==: 思影科技
+    MjM5MTMyMDg0Ng==: 动脉网
+    MzI5ODk1NjY1MA==: 投资界
+  tiers:
+    S: [神舞科技官方新闻, 北京师范大学, 齐鲁工业大学活力计算, 浙江大学医学院附属精神卫生中心]
+    A: [脑机接口社区, 思影科技, 机器之心, 量子位, 新智元]
+    B: [动脉网, 36氪, 投资界]

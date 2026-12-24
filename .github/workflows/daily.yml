@@ -59,7 +59,7 @@ jobs:
       - name: Install locked environment
         run: uv sync --frozen --extra dev
       - name: Offline regression tests
-        run: uv run pytest tests/test_brainsong.py tests/test_cloud_batches.py -q
+        run: uv run pytest tests/test_brainsong.py tests/test_cloud_batches.py tests/test_hybrid_discovery.py -q
       - name: Restore persistent history
         id: restore
         env:
@@ -95,6 +95,7 @@ jobs:
         if: steps.restore.outcome == 'success' && inputs.rollback_test_run_id == '' && inputs.clear_review_day == '' && steps.daily_guard.outputs.should_run == 'true'
         env:
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          DOUBAO_SEARCH_API_KEY: ${{ secrets.DOUBAO_SEARCH_API_KEY }}
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
           SEND_BRIEF: ${{ github.event_name == 'schedule' || inputs.send }}
           CACHED_ONLY: ${{ inputs.cached_only }}

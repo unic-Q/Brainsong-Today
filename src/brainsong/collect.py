@@ -27,6 +27,7 @@ def date_text(text):
         except ValueError:
             pass
     for pattern, formats in (
+        (r"\b20\d{2} [A-Za-z]{3,9} \d{1,2}\b", ("%Y %b %d", "%Y %B %d")),
         (r"\b[A-Za-z]{3,9} \d{1,2}, \d{4}\b", ("%B %d, %Y", "%b %d, %Y")),
         (r"\b\d{1,2} [A-Za-z]{3,9} \d{4}\b", ("%d %B %Y", "%d %b %Y")),
     ):
@@ -121,6 +122,8 @@ class Reader:
 
     def raw(self, url):
         for _ in range(4):
+            if getattr(self, "permits", None) and not self.permits(url):
+                raise ValueError("请求或重定向不在信源库")
             public_url(url)
             p = urlsplit(url)
             root = f"{p.scheme}://{p.netloc}"
@@ -189,7 +192,7 @@ def metadata(item, html):
         value = node.get("content", "")
         if key in {"article:published_time", "article:published", "date", "pubdate",
                    "publishdate", "datepublished", "pubtime", "dc.date.issued",
-                   "citation_publication_date", "parsely-pub-date"}:
+                   "citation_publication_date", "citation_date", "parsely-pub-date"}:
             found = date_text(value)
             if found:
                 item.published, item.date_evidence = found, 'article_meta'
@@ -361,6 +364,10 @@ def parse_listing(raw, spec):
         if spec['id'] in {'bciwiki-policy', 'bciwiki-funding'}:
             card = link.find_parent('article', class_='bw-card') or card
             published = bciwiki_listing_date(card)
+        elif spec['id'] == 'pubmed':
+            # Do not treat dates in abstracts or similar papers as publication dates.
+            citation = card.select_one('.docsum-journal-citation.full-journal-citation, .docsum-journal-citation')
+            published = date_text(citation.get_text(' ', strip=True)) if citation else ''
         elif spec['id'] == 'stcn':
             # The card excerpt quotes events from other days; its dates are
             # not the article's publication time.
@@ -394,7 +401,9 @@ def parse_listing(raw, spec):
             previous.summary = max((previous.summary, summary), key=len)
         else:
             result[href] = item
-    if not result:
+    if not result and not spec.get("allow_empty_listing"):
+        # 路由专用源（如机器之心：站点对非浏览器客户端返回 JS 壳页）允许零条目，
+        # 直连采集为空不算信源故障，仅供豆包路由搜索定向检索。
         raise ValueError("页面已读取，但未解析出文章条目")
     return list(result.values())[:100]
 
@@ -563,6 +572,8 @@ def _collect_source(spec, reader, today, rules, filter_relevance, lookback_days)
     kind = spec["kind"]
     url = spec["url"]
     category = spec.get("category", "行业")
+    if kind == 'openalex':
+        url = url.format(start=today-timedelta(days=lookback_days-1), end=today)
     if kind == "arxiv":
         query = spec.get("query", '(cat:q-bio.NC OR cat:cs.HC OR cat:eess.SP OR cat:cs.LG) AND (all:"EEG" OR all:"ear-EEG" OR all:"brain-computer interface")')
         url += "?" + urlencode({"search_query": query, "sortBy": "lastUpdatedDate", "sortOrder": "descending", "max_results": 80})
@@ -583,6 +594,17 @@ def _collect_source(spec, reader, today, rules, filter_relevance, lookback_days)
             log('result', title=node.findtext('title'), link=node.findtext('link'),
                 publish_date=node.findtext('pubDate'), content=node.findtext('description'),
                 reason='unverified_arxiv')
+    if kind == 'openalex':
+        result = []
+        for row in json.loads(raw)['results']:
+            url = row.get('id', '')
+            if not row.get('title') or not url.startswith('https://openalex.org/W'):
+                continue
+            paper = Article(row['title'], url, date_text(row.get('publication_date') or ''),
+                            spec['name'], category='学术', date_evidence='api')
+            result.append(paper)
+        record_date_parse(reader, spec['id'], result)
+        return result
     if kind in REPOSITORY_KINDS:
         result = repository_entries(raw, spec, today, lookback_days, reader)
         record_date_parse(reader, spec['id'], result)

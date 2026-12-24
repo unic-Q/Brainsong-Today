@@ -75,7 +75,7 @@ def test_live_pipeline_only_outputs_title_on_unreadable_page(tmp_path, monkeypat
     from brainsong import pipeline
     from brainsong.provider import OfficialGLM
     cfg = dict(CFG, section_refill={'enabled': False}, competitors={})
-    monkeypatch.setattr(pipeline, 'load', lambda root: (cfg, POLICY, []))
+    monkeypatch.setattr(pipeline, 'load', lambda root: (dict(cfg, routing=None), POLICY, []))
     monkeypatch.setattr(pipeline, 'api_key', lambda: 'fake')
     monkeypatch.setattr(pipeline, 'queries', lambda *a: [('核心', '脑电大模型')])
     monkeypatch.setattr(OfficialGLM, 'search', lambda *a, **kw: [

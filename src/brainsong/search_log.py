@@ -39,7 +39,8 @@ def session(root, today, key='', **options):
     directory = root / 'logs' / 'search' / today.isoformat()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (datetime.now().strftime('%H%M%S-%f-') + uuid4().hex[:10] + '.jsonl')
-    secrets = [key] + [os.getenv(k) for k in ('ZHIPU_API_KEY', 'REPO_LLM_API_KEY', 'FEISHU_WEBHOOK')]
+    secrets = [key] + [os.getenv(k) for k in ('ZHIPU_API_KEY', 'REPO_LLM_API_KEY', 'FEISHU_WEBHOOK',
+                                              'DOUBAO_SEARCH_API_KEY')]
     with path.open('x', encoding='utf-8', errors='backslashreplace', buffering=1) as stream:
         masks = {variant for s in secrets if s for variant in (s, quote(s, safe=''), quote_plus(s))}
         token = _current.set((stream, sorted(masks, key=len, reverse=True)))
@@ -109,10 +110,15 @@ def result_id(link):
     return digest(url) if url else ''
 
 
-def web_search(provider, query, domain='', recency='oneMonth', *, topic, cache=None, cache_key=None):
+def web_search(provider, query, domain='', recency='oneMonth', *, topic, cache=None, cache_key=None,
+               registered=False, region='', source='', discovery=False):
     """Trace both the direction cache and OfficialGLM's transmitted-parameter cache."""
-    with request('search_pro', topic=topic, query=query, effective_query=query[:70],
-                 domain=domain, recency=recency, count=10, content_size='medium') as outcome:
+    if not registered and getattr(provider, 'router', None) is not None:
+        return provider.router.extra(query, domain, topic, recency)
+    with request(getattr(provider, 'engine', 'search_pro'), topic=topic, query=query, effective_query=query[:70],
+                 region=region, source=source, discovery=discovery,
+                 domain=domain, recency=recency, count=10,
+                 content_size='snippet' if getattr(provider,'engine','')=='doubao_custom' else 'medium') as outcome:
         savings = getattr(provider, 'savings', {})
         hits = savings.get('search_hits', 0)
         diagnostics = getattr(provider, 'diagnostics', [])
@@ -125,11 +131,17 @@ def web_search(provider, query, domain='', recency='oneMonth', *, topic, cache=N
             if getattr(provider, 'search_overdue', False):
                 outcome.update(skipped=True, code='1113')
             try:
-                rows = provider.search(query, recency=recency, **({'domain': domain} if domain else {}))
+                options = {'domain': domain} if domain else {}
+                if discovery:
+                    options['discovery'] = True
+                rows = provider.search(query, recency=recency, **options)
             except Exception:
                 if len(diagnostics) > before:
                     code = diagnostics[-1].get('code', '')
-                    if re.fullmatch(r'[0-9]{1,8}', str(code)):
+                    if diagnostics[-1].get('engine')=='doubao_custom':
+                        outcome['http'] = diagnostics[-1].get('http')
+                        outcome['code'] = code
+                    elif re.fullmatch(r'[0-9]{1,8}', str(code)):
                         outcome['code'] = str(code)
                 raise
             if savings.get('search_hits', 0) > hits:
