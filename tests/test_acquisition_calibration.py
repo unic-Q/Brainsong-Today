@@ -74,7 +74,7 @@ def test_today_gets_analysis_and_shortlist_before_older_items(tmp_path):
     old=item('脑电旧进展','https://example.org/old','2026-09-19')
     assert direction_batch([old,new],[],cfg,lambda a:100 if a is old else 60,1)==[new]
     rows=[Article(f'今日合格进展{i}',f'https://example.org/{i}',str(DAY),'媒体',
-                  relevance=60,category=['行业','资本','政策','学术'][i%4]) for i in range(10)]
+                  source_kind='media',relevance=65,category=['行业','资本','政策','学术'][i%4]) for i in range(12)]
     old.relevance=100
     state=State(tmp_path/'state.db')
     picks=select(rows+[old],state,DAY,cfg)

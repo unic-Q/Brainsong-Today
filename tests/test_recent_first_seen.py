@@ -44,6 +44,7 @@ class Reader:
 ])
 def test_first_seen_fallback_only_after_reading_original(tmp_path, monkeypatch, html, expected_label):
     cfg, policy, _ = pipeline.load(ROOT)
+    cfg['scoring']['source_domains']['trusted.example'] = [85, 75]
     item = Article('脑电耳机新品融资', 'https://trusted.example/news/1', '', '定向站',
                    '一家企业发布脑电耳机，支持睡眠分析。', date_evidence='no_date_hint')
     state = State(tmp_path / 'state.sqlite3')
@@ -120,6 +121,7 @@ def test_first_seen_remains_original_day_when_date_read_is_deferred(tmp_path, mo
     cfg, policy, _ = pipeline.load(ROOT)
     first = DAY
     next_day = date(2026, 9, 30)
+    cfg['scoring']['source_domains']['trusted.example'] = [85, 75]
     item = Article('脑电耳机新品融资', 'https://trusted.example/news/deferred', '', '定向站',
                    '一家企业发布脑电耳机，支持睡眠分析。', date_evidence='no_date_hint')
     state = State(tmp_path / 'state.sqlite3')
