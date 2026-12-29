@@ -16,7 +16,7 @@ from repo_courier.pushers.feishu import FeishuPusher
 from repo_courier.matching import match_rule
 from . import major, routing
 from .collect import REPOSITORY_KINDS, Reader, bing_news, collect_source, collect_wechat, from_search, metadata
-from .editor import same_event, compact_title, display_summary, usable_summary, merge, merge_event_reports, prepare, relevance_filter, render, select, summarize, fill_link_only
+from .editor import same_event, compact_title, display_summary, usable_summary, merge, merge_event_reports, prepare, relevance_filter, render, select, summarize
 from .model import Article, digest, ranking_score, shortlist_score, freshness_factor, source_factor, source_key, star_text, verified_arxiv_date
 from .provider import OfficialGLM
 from .product_pages import detect_product_launches, enrich_product_pages
@@ -365,6 +365,8 @@ def aggregate_page(item):
 
 
 def finish_item(item, cfg, state, provider, reader, today, *, offline, no_ai):
+    if item.summary_kind == "link_only":
+        return True
     if (not offline and not getattr(provider, 'search_overdue', False)
             and not item.content_verified
             and not usable_summary(item.summary, item.title) and len(item.body) < cfg['short_body_chars']):
@@ -533,7 +535,7 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
     progress('candidate queue', retained=len(pool), eligible=len(queue))
     ai = cfg['ai']['enabled'] and not offline and not no_ai
     history = state.recent_sent_events(today, cfg.get('cross_day_dedup_days', 60)) if ai else []
-    accepted, picks, rejected, summary_failed = [], [], set(), set()
+    accepted, picks, rejected = [], [], set()
     verification_counts = Counter()
     batch_size = min(6, max(1, cfg['ai']['batch_size']))
     cursor = analysed = extra_batches = metadata_reads = 0
@@ -731,7 +733,7 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
                 progress('already covered rejected')
                 continue
             if router:
-                router.reads[item.identity] = item.verification_basis != 'summary_only'
+                router.reads[item.identity] = item.verification_basis not in {'summary_only', 'link_only'}
             audit.count(item, 'verified')
         if ai and batch:
             verified = [a for a in accepted if a.content_verified and a.identity not in rejected]
@@ -741,27 +743,16 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
                 if a.identity not in kept:
                     audit.count(a, 'duplicate')
                     rejected.add(a.identity)
-        # Re-rank all assessed candidates, reusing valid summaries from earlier batches.
-        picks = []
-        while True:
-            selected = select([a for a in accepted if a.content_verified and a.identity not in rejected], state, today, cfg)
-            if not selected:
-                picks = []
-                break
-            picks, failed = [], False
-            for item in selected:
-                progress('summary start', ready=len(picks))
-                if finish_item(item, cfg, state, provider, reader, today,
+        # Summary quality affects presentation only, never the selected order.
+        picks = select([a for a in accepted if a.content_verified and a.identity not in rejected],
+                       state, today, cfg)
+        for item in picks:
+            progress('summary start', ready=len(picks))
+            if not finish_item(item, cfg, state, provider, reader, today,
                                offline=offline, no_ai=no_ai or not cfg['ai']['enabled']):
-                    picks.append(item)
-                    state.save(item)
-                else:
-                    rejected.add(item.identity)
-                    audit.count(item, 'summary_failed')
-                    summary_failed.add(item.identity)
-                    failed = True
-            if not failed:
-                break
+                audit.count(item, 'summary_failed')
+                item.summary, item.summary_kind = '', 'link_only'
+            state.save(item)
         # Preserve every completed score even if a later batch is cancelled.
         for item in batch:
             state.save(item)
@@ -770,7 +761,6 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
             progress('direction ' + category, ready=sum(a.category == category for a in picks),
                      remaining_ready=sum(a.category == category and bool(a.published) and
                                          (usable_summary(a.summary, a.title) or bool(a.body)) for a in remaining))
-    picks = fill_link_only(picks, [a for a in accepted if a.content_verified and a.identity in summary_failed], state, today, cfg)
     for item in remaining:
         audit.count(item, 'deferred')
     for item in picks:
@@ -800,7 +790,7 @@ def reuse_approved(state, today, cfg, picks, provider, reader):
                 and item.in_window(today, {item.category: 7}, True)
                 and not state.sent(item) and not state.deleted(item)
                 and ranking_score(item,today,cfg.get('scoring')) >= cfg['minimum_recommendation_score']
-                and (item.source_summary or item.summary)
+                and (item.source_summary or item.summary or item.url)
                 and not any(same_event(item, prior) for prior in history + picks)):
             saved[item.identity] = item
     expanded = dict(cfg, windows=dict.fromkeys(cfg['windows'], 7), strict_event_freshness=True)
@@ -813,10 +803,12 @@ def reuse_approved(state, today, cfg, picks, provider, reader):
             break
         for item in new:
             pending.remove(item)
-            if not any(same_event(item, a) for a in result) and (
-                    display_summary(item.summary, item.title)
-                    or finish_item(item, expanded, state, provider, reader, today, offline=False, no_ai=False)):
-                result.append(item)
+            if any(same_event(item, a) for a in result):
+                continue
+            if not display_summary(item.summary, item.title) and not finish_item(
+                    item, expanded, state, provider, reader, today, offline=False, no_ai=False):
+                item.summary, item.summary_kind = '', 'link_only'
+            result.append(item)
     state.put('round_reserves', [])
     state.put('approved_week', [a.record() for a in saved.values()])
     return result
