@@ -28,6 +28,7 @@ from .acquisition import (business_context, business_signal_tier,
                           source_priority, date_priority, estimated_relevance)
 from .authority import attach as attach_source_authority
 from .verification import verify_finalist
+from .summary_review import review_summaries
 from .competitors import brand_queries, competitor_event, competitor_queries, low_signal_title
 from .recovery import CATEGORIES, SelectionAudit, supplement_sources, new_candidates, audit_markdown
 from .repeat_guard import previously_covered
@@ -1229,6 +1230,8 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
         picks.sort(key=lambda a: (ranking_score(a, today, cfg.get('scoring')), shortlist_score(a, today, cfg.get('scoring')), a.identity), reverse=True)
         for item in picks:
             item.recommendation_score = ranking_score(item, today, cfg.get('scoring'))
+        if not offline and not no_ai and cfg['ai']['enabled']:
+            review_summaries(picks, provider, state, today)
         title_count = sum(a.summary_kind == 'wechat_title' for a in picks)
         progress('公众号标题线索', selected=title_count)
         for item in pool:
