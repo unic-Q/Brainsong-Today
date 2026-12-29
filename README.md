@@ -27,7 +27,7 @@ uv run brainsong-today             # 真实采集并生成预览，不发飞书
 uv run brainsong-today --send      # 明确发送到飞书
 ```
 
-真实检索和分析可能产生费用。豆包搜索 Custom 读取环境变量 `DOUBAO_SEARCH_API_KEY`，填写 API Key 本身。智谱分析继续使用 `ZHIPU_API_KEY` 或本地已配置的智谱密钥。未配置豆包密钥时只采集直连信源，不会自动切换到智谱搜索。发送时还需 `FEISHU_WEBHOOK`。不要将密钥或 Webhook 写进代码或日志。
+真实检索和分析可能产生费用。每日搜索上限为 75 次，两把密钥共用，详见[检索预算与额度切换](docs/hybrid-search.md)。豆包搜索 Custom 读取环境变量 `DOUBAO_SEARCH_API_KEY`，填写 API Key 本身。智谱分析继续使用 `ZHIPU_API_KEY` 或本地已配置的智谱密钥。未配置豆包密钥时只采集直连信源，不会自动切换到智谱搜索。发送时还需 `FEISHU_WEBHOOK`。不要将密钥或 Webhook 写进代码或日志。
 
 主要配置位于 [`config/brainsong.yaml`](config/brainsong.yaml)、[`config/keywords.yaml`](config/keywords.yaml) 和 [`config/sources.yaml`](config/sources.yaml)。详细设置与运行方式见 [使用说明](使用说明-Brainsong%20Today.md)。
 
@@ -39,7 +39,8 @@ uv run brainsong-today --send      # 明确发送到飞书
 
 | 类型 | 名称 | 用途 |
 | :-- | :-- | :-- |
-| Secret | `DOUBAO_SEARCH_API_KEY` | 豆包搜索 Custom |
+| Secret | `DOUBAO_SEARCH_API_KEY` | 豆包搜索 Custom 主密钥，每月优先使用 |
+| Secret | `DOUBAO_SEARCH_FALLBACK_API_KEY` | 可选，主密钥额度耗尽后使用的订阅套餐密钥 |
 | Secret | `ZHIPU_API_KEY` | 智谱 AI 分析 |
 | Secret | `FEISHU_WEBHOOK` | 飞书群自定义机器人地址 |
 | Variable | `BRAINSONG_FORMAL_READY=true` | 开启正式定时任务 |

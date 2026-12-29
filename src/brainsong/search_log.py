@@ -40,7 +40,7 @@ def session(root, today, key='', **options):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (datetime.now().strftime('%H%M%S-%f-') + uuid4().hex[:10] + '.jsonl')
     secrets = [key] + [os.getenv(k) for k in ('ZHIPU_API_KEY', 'REPO_LLM_API_KEY', 'FEISHU_WEBHOOK',
-                                              'DOUBAO_SEARCH_API_KEY')]
+                                              'DOUBAO_SEARCH_API_KEY', 'DOUBAO_SEARCH_FALLBACK_API_KEY')]
     with path.open('x', encoding='utf-8', errors='backslashreplace', buffering=1) as stream:
         masks = {variant for s in secrets if s for variant in (s, quote(s, safe=''), quote_plus(s))}
         token = _current.set((stream, sorted(masks, key=len, reverse=True)))
@@ -117,6 +117,7 @@ def web_search(provider, query, domain='', recency='oneMonth', *, topic, cache=N
         return provider.router.extra(query, domain, topic, recency)
     with request(getattr(provider, 'engine', 'search_pro'), topic=topic, query=query, effective_query=query[:70],
                  region=region, source=source, discovery=discovery,
+                 key_slot=getattr(provider, 'search_slot', 'primary'),
                  domain=domain, recency=recency, count=10,
                  content_size='snippet' if getattr(provider,'engine','')=='doubao_custom' else 'medium') as outcome:
         savings = getattr(provider, 'savings', {})

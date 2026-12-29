@@ -96,6 +96,7 @@ jobs:
         env:
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           DOUBAO_SEARCH_API_KEY: ${{ secrets.DOUBAO_SEARCH_API_KEY }}
+          DOUBAO_SEARCH_FALLBACK_API_KEY: ${{ secrets.DOUBAO_SEARCH_FALLBACK_API_KEY }}
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
           SEND_BRIEF: ${{ github.event_name == 'schedule' || inputs.send }}
           CACHED_ONLY: ${{ inputs.cached_only }}

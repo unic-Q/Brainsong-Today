@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from .competitors import alias_pattern
+
 
 def canonical(url: str) -> str:
     p = urlsplit(url.strip())
@@ -139,7 +141,7 @@ def company_keys(item, scoring=None):
     text = item.title + ' ' + item.source_summary
     found = set()
     for company, names in aliases.items():
-        if any(re.search(r'(?<![A-Za-z])' + re.escape(n) + r'(?![A-Za-z])', text, re.I) for n in names):
+        if alias_pattern(tuple(names)).search(text):
             found.add(company.casefold())
     for name in item.companies:
         canonical_name = next((key for key, names in aliases.items() if name.casefold() in [n.casefold() for n in names]), name)

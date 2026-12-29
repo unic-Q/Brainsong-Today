@@ -49,8 +49,8 @@ def test_ringfenced_budget_diversity_and_retry(monkeypatch):
     router.record('site:qbitai', wins=100)
     router.failed.update(['meta-repos', 'deepmind-repos', 'brainflow'])
     router.discover(policy['rules'], policy['exclude'])
-    assert len(calls) == 57
-    assert len([c for c in calls if 'Sites' not in c['Filter']]) == 12
+    assert len(calls) == 63
+    assert len([c for c in calls if 'Sites' not in c['Filter']]) == 16
     assert max(Counter(c['Filter']['Sites'] for c in calls if 'Sites' in c['Filter']).values()) <= 6
     for channel in ['国内竞品', '海外竞品']:
         sites = Counter(s['domain'] for s in router.stats if s.get('bucket') == channel)
@@ -60,13 +60,13 @@ def test_ringfenced_budget_diversity_and_retry(monkeypatch):
     for label, fetch in jobs:
         if label.startswith('分栏补搜'):
             fetch()
-    assert len(calls) == 61 and router.spent()['分栏补搜'] == 4
+    assert len(calls) == 71 and router.spent()['分栏补搜'] == 8
     for n in range(6):
         router.lookup('公众号追溯', '国内', 'ithome', f'脑电模型{n}')
-    assert len(calls) == sum(router.spent().values()) == 65
+    assert len(calls) == sum(router.spent().values()) == 75
     retry, policy, more = setup_router(monkeypatch, db=router.db)
     retry.discover(policy['rules'], policy['exclude'])
-    assert not more and sum(retry.spent().values()) == 65
+    assert not more and sum(retry.spent().values()) == 75
 
 
 def test_open_lead_to_verified_funding_and_cache(monkeypatch, tmp_path):

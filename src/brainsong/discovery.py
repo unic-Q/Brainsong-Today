@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 
 from .collect import Reader, date_text, from_search
 from .model import Article, digest
-from .search_log import candidate, log, result_id, web_search
+from .search_log import candidate, log, result_id
 
 
 # Extract only a short company name from a funding headline. Never execute a
@@ -84,8 +84,7 @@ def search_rows(router, region, term):
         return [], False
     router.open_request = (term, 'oneWeek')
     try:
-        rows = web_search(router.provider, term, recency='oneWeek', topic='开放发现',
-                          registered=True, region=region, source='open', discovery=True)
+        rows = router.search_reserved('开放发现', region, 'open', term, '', 'oneWeek', discovery=True)
     finally:
         router.open_request = None
     with router.db:

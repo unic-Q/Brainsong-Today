@@ -58,6 +58,8 @@ max_items: 7
 max_competitor_items: 3
 # 每家每天单独检索，别名同时用于新闻归属与公司配额。
 competitor_domains:
+  Neuralink: neuralink.com
+  Synchron: synchron.com
   Neurable: neurable.com
   EMOTIV: emotiv.com
   Muse: choosemuse.com
@@ -87,6 +89,8 @@ competitor_press:
   - domains: [techcrunch.com, prnewswire.com, businesswire.com, globenewswire.com]
     terms:
       Neurable: Neurable
+      Neuralink: Neuralink
+      Synchron: Synchron BCI
       EMOTIV: EMOTIV EEG
       Muse: InteraXon OR "Muse S Athena"
       Earable Neuroscience: '"Earable Neuroscience" OR "FRENZ Brainband"'
@@ -103,6 +107,8 @@ competitor_press:
       神舞科技: 神舞科技
       心可启境科技: 心可启境
 competitors:
+  Neuralink: [Neuralink, 神经连接公司]
+  Synchron: [Synchron]
   Neurable: [Neurable]
   EMOTIV: [EMOTIV, Dcode.AI, EMOTIV MN8, EMOTIV Axon]
   BrainCo: [BrainCo, 强脑科技, 深海豚, Easleep]
