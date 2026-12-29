@@ -219,6 +219,8 @@ class Article:
     content_verified: bool = False
     verification_basis: str = ""
     disclosure_date: str = ""
+    fact_quotes: dict[str, str] = field(default_factory=dict)
+    summary_check: str = ""
     major_backfill: bool = False
 
     def __post_init__(self):

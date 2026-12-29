@@ -8,7 +8,7 @@ from .model import Article
 
 
 # Only validated editorial outputs. Never share sent flags, candidates or raw pages.
-REVIEW_KEYS = ('ai:', 'event-v1:', 'summary-v6:', 'headline-v1:', 'dedup:')
+REVIEW_KEYS = ('summary-review:', 'ai:', 'event-v1:', 'summary-v6:', 'headline-v1:', 'dedup:')
 
 
 class State:
@@ -426,7 +426,7 @@ class State:
         self.db.execute("DELETE FROM sent_events WHERE day<? AND category!='政策'", ((today-timedelta(days=event_days)).isoformat(),))
         cutoff = (today-timedelta(days=30)).isoformat()
         stale = []
-        for key, value in self.db.execute("SELECT key,value FROM kv WHERE key LIKE 'ai:%' OR key LIKE 'summary-v2:%' OR key LIKE 'summary-v3:%' OR key LIKE 'summary-v4:%' OR key LIKE 'summary-v5:%' OR key LIKE 'summary-v6:%' OR key LIKE 'headline-v1:%' OR key LIKE 'dedup:%' OR key LIKE 'event-v1:%' OR key LIKE 'launch-v1:%' OR key LIKE 'product-page-v1:%'"):
+        for key, value in self.db.execute("SELECT key,value FROM kv WHERE key LIKE 'summary-review:%' OR key LIKE 'ai:%' OR key LIKE 'summary-v2:%' OR key LIKE 'summary-v3:%' OR key LIKE 'summary-v4:%' OR key LIKE 'summary-v5:%' OR key LIKE 'summary-v6:%' OR key LIKE 'headline-v1:%' OR key LIKE 'dedup:%' OR key LIKE 'event-v1:%' OR key LIKE 'launch-v1:%' OR key LIKE 'product-page-v1:%'"):
             if json.loads(value).get("day", "") < cutoff:
                 stale.append((key,))
         self.db.executemany("DELETE FROM kv WHERE key=?", stale)
