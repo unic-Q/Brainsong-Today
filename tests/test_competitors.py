@@ -74,7 +74,7 @@ def test_competitor_quota_refills_with_other_news():
     cfg, _, _ = load(Path(__file__).resolve().parents[1])
     day = date(2026, 12, 1)
     rows = [Article(f'动态{i}', f'https://example.org/{i}', str(day), '测试',
-                    category=['行业', '资本', '政策'][i % 3], relevance=100 if i < 6 else 65,
+                    category=['行业', '资本', '政策'][i % 3], relevance=100 if i < 6 else 85,
                     competitor_event='竞品动态' if i < 6 else '') for i in range(12)]
     cfg['scoring']['category_weights'] = dict.fromkeys(cfg['windows'], 1)
     state = State(':memory:')
@@ -142,6 +142,35 @@ def test_watchlist_evidence_and_event_priority():
     ]:
         row = Article(title, 'https://example.org/story', '2026-12-01', '媒体', summary)
         assert competitor_event(row, cfg) == ('竞品·' + expected if expected else '')
+
+
+def test_mixed_brand_device_registration_and_clinical_progress():
+    from brainsong.acquisition import business_context
+    from brainsong.editor import prepare
+    from brainsong.model import company_keys
+    cfg, policy, _ = load(Path(__file__).resolve().parents[1])
+    for title, company in [
+        ('强脑科技FocusXin医疗版取得两张二类证，适用于6至12岁ADHD儿童', 'BrainCo'),
+        ('强脑科技ＦｏｃｕｓＸｉｎ获得第二类医疗器械注册证', 'BrainCo'),
+        ('柔灵科技BM01完成医疗器械注册', '柔灵科技'),
+        ('神舞科技D1注册申请获受理', '神舞科技'),
+        ('BrainCo临床试验完成首例受试者入组', 'BrainCo'),
+        ('神舞科技公布临床研究进展', '神舞科技'),
+        ('Neuralink Completes First Surgery of LINK Pivotal Study', 'Neuralink'),
+        ('Synchron completes pivotal clinical trial', 'Synchron'),
+        ('EMOTIV receives FDA clearance', 'EMOTIV'),
+    ]:
+        row = Article(title, 'https://example.org/story', '', '媒体')
+        assert prepare(row, policy['rules'], policy['exclude'])
+        row.competitor_event = competitor_event(row, cfg)
+        assert row.competitor_event == f'竞品·{company}·公司新闻'
+        assert business_context(row, cfg)
+        assert company.casefold() in company_keys(row, cfg['scoring'])
+        assert not row.content_verified and not row.published
+    for title in ('强脑科技用户注册指南', '柔灵科技BM01注册账号领取试用', '强脑科技注册资本变更',
+                  'NeurableX completes clinical trial', 'Synchrony Bank clinical trial results',
+                  'Muse clinical study results', '岩山科技完成医疗器械注册', 'EMOTIV conference registration'):
+        assert not competitor_event(Article(title, 'https://example.org/story', '', '媒体'), cfg)
 
 
 def test_watchlist_domain_rotation_and_fallback():

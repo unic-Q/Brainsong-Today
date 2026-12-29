@@ -115,7 +115,7 @@ def merge(items):
 
 def relevance_filter(items, provider, cfg, rules, state, today):
     # Cache includes profile and rule content: changing preferences invalidates scores.
-    profile = cfg['profile']
+    profile = cfg['profile'] + ' 医疗及侵入式脑机保留重大突破，常规临床进展降低优先级。'
     if cfg.get('competitors'):
         profile += ' 重点竞品：' + '、'.join(cfg['competitors']) + '。关注有明确新增事实的产品、融资、公司合作与脑电模型发布。'
     if cfg.get('relevance_examples'):
@@ -279,7 +279,9 @@ def select(items, state, today, cfg, *, reserved=()):
         (a.date_evidence != 'recent_first_seen' or a.category in {'行业', '资本'}) and a.in_window(
         today, cfg["windows"], cfg.get('strict_event_freshness', False)) and not state.sent(a)]
     scoring = cfg.get('scoring', {})
-    eligible = [a for a in eligible if shortlist_score(a, today, scoring) > 0 and ranking_score(a, today, scoring) > 0]
+    minimum = cfg.get('minimum_recommendation_score', 45)
+    eligible = [a for a in eligible if shortlist_score(a, today, scoring) > 0
+                and ranking_score(a, today, scoring) >= minimum]
     eligible.sort(key=lambda a: ((a.event_date or a.first_reported or a.published)[:10]
                                  if cfg.get('acquisition', {}).get('recency_first') else '',
                                 shortlist_score(a, today, scoring), a.published, a.identity), reverse=True)
@@ -294,8 +296,8 @@ def select(items, state, today, cfg, *, reserved=()):
                 all(sum(key in company_keys(a, scoring) for a in chosen) < cfg.get('max_company_items', 2) + int(relaxed)
                     for key in company_keys(item, scoring)))
     # First stage: relevance × age, with a soft diversity limit (4/direction,
-    # 3/company) so the ten-item pool is not monopolized by one actor/topic.
-    limit = cfg.get('shortlist_items', 10)
+    # 3/company) so the shortlist is not monopolized by one actor/topic.
+    limit = cfg.get('shortlist_items', 12)
     shortlist = []
     for item in eligible:
         if fits(item, shortlist, relaxed=True):
@@ -352,7 +354,8 @@ def fill_link_only(picks, failed, state, today, cfg):
                 or item.summary_kind != 'failed' or not canonical(item.url) or not item.title.strip()
                 or state.sent(item) or state.deleted(item) or not item.in_window(
                     today, cfg['windows'], cfg.get('strict_event_freshness', False))
-                or ranking_score(item,today,scoring) <= 0 or shortlist_score(item,today,scoring) <= 0):
+                or ranking_score(item,today,scoring) < cfg.get('minimum_recommendation_score', 45)
+                or shortlist_score(item,today,scoring) <= 0):
             continue
         limit = cfg.get('max_category_items',3)
         if item.category == '学术':
@@ -489,8 +492,13 @@ def summarize(item, provider, state, today):
         state.put(cache_key, {"summary": item.summary, "version": version, "evidence": signature, "day": today.isoformat()})
     except Exception as exc:
         state.error(today, "摘要", exc)
-        item.summary = ""
-        item.summary_kind = "failed"
+        fallback = fit_summary(source_summary) if source_summary else ''
+        if display_summary(subject_first(fallback), item.title) and not claims_known_day(fallback):
+            item.summary = subject_first(fallback)
+            item.summary_kind = 'source'
+        else:
+            item.summary = ""
+            item.summary_kind = "failed"
 
 
 def compact_title(item, provider, state, today):
@@ -554,6 +562,8 @@ def render(items, today, *, lookback_days=None):
                 flag += " · 重点补报"
             else:
                 flag += " · 近7天补录" if item.in_window(today, {item.category: 7}, True) else " · 近30天补录"
+        if item.disclosure_date:
+            flag += ' · 首次披露 ' + item.disclosure_date
         if item.date_evidence == 'repository_created':
             flag += " · 仓库创建日"
         names = list(dict.fromkeys(s["name"] for s in item.sources))

@@ -6,15 +6,16 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from . import discovery
+from . import discovery, doubao
 from .collect import from_search
 from .model import digest
 from .search_log import log, web_search
 from .wechat_leads import identify_account, title_candidate
 
 WX = 'mp.weixin.qq.com'
-MAX = dict(核心=6, 国内竞品=10, 海外竞品=10, 资本=4, 学术=3, 政策=3, 重点=7, 机动=2,
-           开放发现=12, 分栏补搜=4, 公众号追溯=4)
+MAX = dict(核心=6, 国内竞品=10, 海外竞品=10, 资本=6, 学术=3, 政策=3, 重点=7, 机动=2,
+           开放发现=16, 竞品补搜=8, 公众号追溯=4)
+DAILY_LIMIT = sum(MAX.values())
 
 
 def host(url):
@@ -52,18 +53,14 @@ def load_plan(plan, sources):
         raise ValueError('开放发现需要国内与海外词表')
     for region, terms in plan['open_queries'].items():
         check_terms(region, terms)
-        if len(terms) > (5 if region == '国内' else 6) or len(set(terms)) != len(terms):
+        if len(terms) > (7 if region == '国内' else 8) or len(set(terms)) != len(terms):
             raise ValueError('开放发现关键词重复或超限')
     check_terms('国内', [plan['open_reserve']])
     for account, name in plan.get('netease_accounts', {}).items():
         if not re.fullmatch(r'T[0-9]+', str(account)) or not isinstance(name, str) or not name.strip():
             raise ValueError('网易号需同时配置账号和名称')
-    for region, pool, term in plan['refill'].values():
-        check_terms(region, [term])
-        if not pool or any(sites[i]['region'] != region for i in pool):
-            raise ValueError('分栏补搜来源与区域不符')
     for label, region, pool, terms in plan['routes']:
-        if label not in limits or label in ('开放发现','分栏补搜','公众号追溯') or not pool or any(sites[i]['region'] != region for i in pool):
+        if label not in limits or label in ('开放发现','竞品补搜','公众号追溯') or not pool or any(sites[i]['region'] != region for i in pool):
             raise ValueError('搜索来源与区域不符')
         if any(not q.strip() or len(q)>70 or bool(re.search('[一-龥]', q)) != (region=='国内') for q in terms):
             raise ValueError('检索词与区域不符')
@@ -110,6 +107,37 @@ class Router:
             self.db.execute('DELETE FROM search_cache WHERE expires<=?', (time.time(),))
             for table in ('search_quality','search_spend'):
                 self.db.execute('DELETE FROM '+table+' WHERE day<?', ((today-timedelta(days=30)).isoformat(),))
+        if self.has_backup():
+            quota = self.history('doubao:primary_quota')
+            if quota.get('month') == self.daily[:7] or quota.get('date') == self.daily:
+                provider.search_slot = 'fallback'
+                log('search_key_resume', key_slot='fallback', code=quota['code'])
+
+    def has_backup(self):
+        backup = getattr(self.provider, 'fallback_search_key', '')
+        return (self.provider.engine == doubao.ENGINE and bool(backup)
+                and bool(self.provider.search_key) and backup != self.provider.search_key)
+
+    def search_reserved(self, bucket, region, site, term, domain, recency, *, discovery=False):
+        """The caller reserved attempt one. Each retry needs its own ledger entry."""
+        while True:
+            try:
+                return web_search(self.provider, term, domain, recency, topic=bucket,
+                                  registered=True, region=region, source=site, discovery=discovery)
+            except doubao.QuotaExhausted as exc:
+                code = str(exc)
+                if self.provider.search_slot != 'primary' or not self.has_backup():
+                    log('search_quota_stop', key_slot=self.provider.search_slot, code=code)
+                    raise
+                # Free quota resets monthly. Package code 10412 may only be a daily cap.
+                self.record('doubao:primary_quota', code=code, date=self.daily,
+                            month=self.daily[:7] if code == '10406' else '')
+                self.provider.search_slot = 'fallback'
+                self.provider.search_overdue = False
+                log('search_key_switch', key_slot='fallback', code=code, topic=bucket)
+                if not self.reserve(bucket, region):
+                    log('deferred', source=site, query=term, reason='daily_budget')
+                    raise
 
     def registered_host(self, url):
         domain = host(url)
@@ -129,7 +157,7 @@ class Router:
             self.db.execute('BEGIN IMMEDIATE')
             used = self.spent()
             total = sum(used.values())
-            if total >= 65 or used.get(bucket,0) >= self.plan['limits'][bucket]:
+            if total >= DAILY_LIMIT or used.get(bucket,0) >= self.plan['limits'][bucket]:
                 return False
             if region == '微信':
                 wx = self.db.execute("SELECT coalesce(sum(n),0) FROM search_spend WHERE day=? AND region='微信'",(self.daily,)).fetchone()[0]
@@ -222,7 +250,10 @@ class Router:
                 return []
             self.done.add(key)
             try:
-                raw=web_search(self.provider,term,domain,recency,topic=bucket,registered=True,region=region,source=site)
+                raw=self.search_reserved(bucket,region,site,term,domain,recency)
+            except doubao.QuotaExhausted:
+                # Account and budget failures do not indicate an unhealthy site.
+                return []
             except Exception as exc:
                 self.failed.add(site)
                 self.record(tk,error=type(exc).__name__)
@@ -269,7 +300,7 @@ class Router:
         pool=pool[index%len(pool):]+pool[:index%len(pool)]
         competitor = bucket in ('国内竞品','海外竞品')
         options = [site for site in pool
-                   if (bucket in ('分栏补搜','公众号追溯') or self.site_usage[self.hosts[site]] < self.plan['site_cap'])
+                   if (bucket in ('竞品补搜','公众号追溯') or self.site_usage[self.hosts[site]] < self.plan['site_cap'])
                    and (not competitor or self.competitor_usage[self.hosts[site]] < self.plan['competitor_site_cap'])]
         if not options:
             log('deferred', query=term, reason='site_cap', topic=bucket)
@@ -278,7 +309,7 @@ class Router:
             domain = self.hosts[site]
             return self.rank(site, term) + self.site_usage[domain] + (self.competitor_usage[domain] if competitor else 0)
         site = min(options, key=priority)
-        window='oneMonth' if bucket=='重点' else 'oneWeek'
+        window='oneMonth' if bucket=='竞品补搜' else 'oneWeek'
         old = len(self.done)
         rows = self.lookup(bucket,region,site,term,window,protected)
         if len(self.done) > old:
@@ -287,9 +318,17 @@ class Router:
                 self.competitor_usage[self.hosts[site]] += 1
         return rows
 
-    def refill(self, category):
-        region, pool, term = self.plan['refill'][category]
-        return self.target('分栏补搜', region, pool, term, protected=True)
+    def monthly_competitors(self):
+        # Alternate domestic and overseas brands, rotating the start each day.
+        groups = [r for r in self.plan['routes'] if r[0] in ('国内竞品','海外竞品')]
+        for i in range(self.plan['limits']['竞品补搜']):
+            if not groups or self.provider.search_overdue:
+                break
+            _,region,pool,terms = groups[i % len(groups)]
+            pos = (self.today.toordinal() * 4 + i // len(groups)) % len(terms)
+            rows = self.target('竞品补搜', region, pool, terms[pos], pos, protected=True)
+            yield from from_search(rows, '行业')
+
 
     def extra(self,query,domain,topic,recency):
         region='国内' if re.search('[一-龥]',query) else '海外'

@@ -38,8 +38,30 @@ def competitor_queries(company, cfg, today):
 
 @lru_cache(maxsize=256)
 def alias_pattern(names):
-    return re.compile(r'(?<![a-z0-9])(?:' + '|'.join(
-        re.escape(name) for name in names) + r')(?![a-z0-9])', re.I)
+    # Latin brand names need word boundaries. A Chinese name can touch a model number.
+    def bounded(name):
+        left = r'(?<![a-z0-9])' if name[0].isascii() else ''
+        right = r'(?![a-z0-9])' if name[-1].isascii() else ''
+        return left + re.escape(name) + right
+    return re.compile('|'.join(bounded(name) for name in names if name) or r'(?!)', re.I)
+
+
+# Registration must concern a device or trial, never a user account or trade fair.
+MILESTONE = re.compile(
+    r'(?:取得|拿到|获得|获发|获颁|获准|通过|完成|提交|申请|获).{0,12}'
+    r'(?:[一二三123ⅠⅡⅢI]{1,3}类(?:医疗器械)?(?:注册)?证|医疗器械注册|注册证|注册批件|上市许可|CE认证|FDA认证)|'
+    r'(?:医疗器械|器械产品|NMPA|FDA|临床试验).{0,8}注册(?:成功|完成|获准|获批|申请|受理|证|登记)|'
+    r'(?:注册申请|上市申请)(?:正式|已|获得|获|被)?(?:受理|批准|通过)|'
+    r'(?:注册获批|通过注册审评|获准注册|完成产品注册|产品注册成功)|'
+    r'(?:临床(?:试验|研究|验证|评价)?|人体试验).{0,10}(?:进展|入组|首例|启动|完成|获准|结果|数据公布|里程碑)|'
+    r'(?:启动|开展|完成|进入|获准|批准|注册).{0,8}(?:临床试验|临床研究|临床验证|人体试验)|'
+    r'首(?:例|位|名)(?:受试者|患者|病人|人体)?.{0,10}(?:植入|入组|手术)|'
+    r'\b(?:FDA[- ](?:cleared|approved)|CE mark(?:ing)?|medical device registration|'
+    r'first (?:human implant|surgery|patient|participant|subject) (?:in|of|enrolled|implanted|treated)|'
+    r'(?:starts?|initiates?|completes?|begins?|launches?|registers?|started|initiated|completed|began|registered)'
+    r' (?:\w+ ){0,4}(?:clinical trial|clinical study|human trial|patient enrollment)|'
+    r'(?:clinical (?:trial|study)|human trial) (?:results|progress|milestone|enrollment|registration))\b',
+    re.I)
 
 
 def event_kind(text):
@@ -57,7 +79,7 @@ def event_kind(text):
                   r'launch|shipping|pre.order|pricing|rollout|new features|product update|now available', text, re.I)
             or release and re.search(r'产品|耳机|头环|眼镜|设备|硬件|软件|平台|固件|功能|SDK|API|headband|headset|headphones?|firmware|device|app\b', text, re.I)):
         return '产品动态'
-    if release or re.search(r'宣布|合作|签约|亮相|入选|试点|获批|落地|任命|获证|路演|参展|授权|'
+    if release or MILESTONE.search(text) or re.search(r'宣布|合作|签约|亮相|入选|试点|获批|落地|任命|获证|路演|参展|授权|'
                             r'\bpartners? with|partnership|announc|approval|appoint|collaborat|licensing|clearance', text, re.I):
         return '公司新闻'
     return ''

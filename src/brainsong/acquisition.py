@@ -37,6 +37,8 @@ def business_signal_tier(item, cfg):
         return 3
     if AUDIO.search(text) and TARGET_APPLICATION.search(text):
         return 2
+    if re.search(r'AI眼镜|脑电眼镜|脑电耳机|教育耳机|学习耳机|AI耳机', item.title, re.I):
+        return 2
     if GLASSES.search(text) and (APPLICATION.search(text) or EVENT.search(text)):
         return 2
     if WEARABLE.search(text) and BIOSIGNAL.search(text):

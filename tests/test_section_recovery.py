@@ -70,7 +70,7 @@ def test_weekly_recovers_blocked_finance_and_verified_paper(monkeypatch):
     state = State(':memory:')
     title = '新创脑电耳机公司完成天使轮融资'
     original = Article(title, 'https://mp.weixin.qq.com/s/unavailable', str(DAY),
-                       '公众号', '该公司宣布获得融资，用于新款脑电耳机量产。', category='资本')
+                       '公众号', '', category='资本')
     sentence = '新创脑电耳机公司完成天使轮融资，资金将用于新款可穿戴设备的量产。'
 
     class Reader:
@@ -171,6 +171,7 @@ def test_report_integrates_three_windows_without_network(tmp_path, monkeypatch):
     cfg['competitors'] = {'柔灵科技': ['柔灵科技']}
     cfg['competitor_press'] = []
     cfg['search_topics'] = {'核心': '新品 技术'}
+    cfg['section_refill']['enabled'] = True  # Legacy opt-in, never used in production
     cfg['max_items'] = 3
     capital_query = cfg['section_refill']['queries']['资本'][0]
     pages = {
@@ -197,7 +198,7 @@ def test_report_integrates_three_windows_without_network(tmp_path, monkeypatch):
 
     def chat(self, task, payload, **kwargs):
         if 'articles' in payload:
-            return {'items': [dict(id=a['id'], accept=True, relevance=91, tags=['脑电'],
+            return {'items': [dict(id=a['id'], accept=True, relevance=98, tags=['脑电'],
                         category=pages[a['url'].rsplit('/', 1)[-1]][2], source_kind='media')
                         for a in payload['articles']]}
         if 'body' in payload:

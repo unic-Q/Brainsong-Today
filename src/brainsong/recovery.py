@@ -38,10 +38,6 @@ def supplement_sources(missing, unreadable, cfg, sources, provider, reader, toda
     trusted = cfg['scoring']['source_domains']
     for category in missing:
         router = getattr(provider, 'router', None)
-        if router and category in router.plan['refill']:
-            def refill(category=category):
-                return from_search(router.refill(category), category)
-            yield '分栏补搜:' + category, refill
         failed = [a for a in unreadable if a.category == category] if not router else []
         failed = sorted(failed,
                         key=lambda a: a.relevance or 0, reverse=True)

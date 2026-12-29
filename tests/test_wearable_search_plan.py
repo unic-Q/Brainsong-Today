@@ -41,7 +41,7 @@ def test_registered_routes_replace_legacy_site_rotations():
     assert not site_search_ids(sources, DAY)
     active = {s['id'] for s in sources if s['enabled']}
     assert all(set(pool) <= active for _,_,pool,_ in cfg['routing']['routes'])
-    assert sum(cfg['routing']['limits'].values()) == 65
+    assert sum(cfg['routing']['limits'].values()) == 75
 
 
 def test_one_day_search_widens_only_when_dated_results_are_scarce():

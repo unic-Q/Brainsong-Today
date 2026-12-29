@@ -28,9 +28,9 @@ def setup(rows=(),db=None):
 def test_daily_caps_language_and_registry():
     router,p,requests=setup()
     router.discover(p['rules'],p['exclude'])
-    assert len(requests)==57
+    assert len(requests)==63
     assert router.spent()==dict(router.calls)
-    assert sum('search_domain_filter' not in r for r in requests)==12
+    assert sum('search_domain_filter' not in r for r in requests)==16
     assert all(r['search_engine']=='search_std' and
                ('search_domain_filter' not in r or r['search_domain_filter'] in router.allow|{WX}) for r in requests)
     assert all(r['search_recency_filter']!='oneDay' for r in requests)
@@ -41,7 +41,7 @@ def test_daily_caps_language_and_registry():
     assert router.lookup('核心','海外','neurotech','混合 EEG')==[]
     for i in range(10):
         web_search(router.provider,'EEG test '+str(i),topic='test')
-    assert len(requests)<=65
+    assert len(requests)<=75
     other,_,again=setup(db=router.db)
     other.discover(p['rules'],p['exclude'])
     assert len(again)==0

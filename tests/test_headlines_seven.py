@@ -47,8 +47,9 @@ def test_pipeline_replenishes_failed_summaries(tmp_path, monkeypatch):
     root = __import__('pathlib').Path(__file__).resolve().parents[1]
     cfg, policy, _ = pipeline.load(root)
     cfg['search_enabled'] = False
+    cfg['scoring']['source_domains']['example.org'] = [85, 75]
     rows = [Article(f'脑电耳机{"融资" if i%3 == 1 else "新品"}{i}', f'https://example.org/{i}', str(DAY), '测试',
-                    summary='脑电耳机支持课堂中的学习状态监测。', category=['行业','资本','政策'][i%3]) for i in range(12)]
+                    relevance=90, summary='脑电耳机支持课堂中的学习状态监测。', category=['行业','资本','政策'][i%3]) for i in range(12)]
     monkeypatch.setattr(pipeline, 'load', lambda root: (dict(cfg, routing=None), policy, [{'id': 'test', 'kind': 'html'}]))
     monkeypatch.setattr(pipeline, 'api_key', lambda: 'test-no-network')
     monkeypatch.setattr(pipeline, 'collect_source', lambda *args, **kwargs: rows)
@@ -74,7 +75,7 @@ def test_academic_cap_and_exploration(tmp_path):
     cfg = {'max_items': 7, 'max_academic_items': 2,
            'windows': {'行业': 3, '学术': 30}, 'exploration_ratio': .1}
     papers = [Article(f'论文{i}', f'https://example.org/p{i}', str(DAY), '测试', category='学术', score=100-i) for i in range(6)]
-    news = [Article(f'新闻{i}', f'https://example.org/n{i}', str(DAY), '测试', score=70-i) for i in range(6)]
+    news = [Article(f'新闻{i}', f'https://example.org/n{i}', str(DAY), '测试', score=90-i) for i in range(6)]
     picks = select(papers + news, state, DAY, cfg)
     assert len(picks) == 5 and sum(a.category == '学术' for a in picks) == 2
     assert len(select(papers, state, DAY, cfg)) == 2

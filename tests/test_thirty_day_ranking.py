@@ -36,7 +36,7 @@ def test_active_profile_limits_all_categories_to_three_days(tmp_path):
     cfg, _, _ = load(ROOT)
     assert set(cfg['windows'].values()) == {3}
     state = State(tmp_path/'test.db')
-    fresh = Article('新品', 'https://example.org/a', str(DAY), '测试', score=70)
+    fresh = Article('新品', 'https://example.org/a', str(DAY), '测试', source_kind='media', score=70)
     old = Article('标准', 'https://example.org/b', str(DAY-timedelta(days=15)), '测试', category='政策', score=100)
     assert shortlist_score(old, DAY) == 5
     assert select([old, fresh], state, DAY, cfg) == [fresh]

@@ -14,6 +14,36 @@ def test_half_stars_without_padding(score, stars):
     assert star_text(score) == stars
 
 
+def test_below_two_and_a_half_stars_never_selected(tmp_path):
+    cfg = {'max_items': 7, 'shortlist_items': 10,
+           'windows': dict.fromkeys(['行业', '资本', '政策', '学术'], 30),
+           'minimum_recommendation_score': 45,
+           'scoring': {'source_domains': {'weak.test': [50, 50]}}}
+    state = State(tmp_path / 'state.db')
+    low = Article('低权威消息', 'https://weak.test/low', str(DAY), '媒体', relevance=89)
+    threshold = Article('达到两星半', 'https://weak.test/yes', str(DAY), '媒体', relevance=90)
+    assert star_text(ranking_score(low, DAY, cfg['scoring'])) == '★★'
+    assert star_text(ranking_score(threshold, DAY, cfg['scoring'])) == '★★☆'
+    assert select([low, threshold], state, DAY, cfg) == [threshold]
+    state.close()
+
+
+def test_failed_ai_summary_uses_existing_source_excerpt(tmp_path):
+    state = State(tmp_path / 'state.db')
+    evidence = ('某企业发布耳周脑电耳机，支持睡眠状态记录和情绪识别，'
+                '并说明了设备的采集方式与数据处理流程。') * 3
+    item = Article('耳周脑电耳机新品', 'https://news.example/item', str(DAY),
+                   '媒体', summary=evidence, summary_kind='search')
+    class FailingAI:
+        def chat(self, *args, **kwargs):
+            raise RuntimeError('summary unavailable')
+    summarize(item, FailingAI(), state, DAY)
+    assert item.summary_kind == 'source'
+    assert item.summary.startswith('某企业发布')
+    assert len(item.summary) <= 100
+    state.close()
+
+
 def test_two_stages_never_multiply_relevance_twice(tmp_path):
     cfg = {'max_items':7, 'shortlist_items':10, 'windows':dict.fromkeys(['行业','资本','政策','学术'],30),
            'scoring':{'source_domains':{'strong.test':[100,100], 'weak.test':[50,50]}}}
@@ -32,14 +62,14 @@ def test_two_stages_never_multiply_relevance_twice(tmp_path):
     state.close()
 
 
-def test_business_category_weight_applies_to_gate_and_both_stages():
+def test_business_category_weight_applies_to_gate_and_first_stage_only():
     scoring = {'category_weights': {'行业':1.2, '资本':1.2, '政策':1.2, '学术':1.0},
                'source_domains': {'strong.test':[100,100]}}
     capital = Article('消费脑电企业融资', 'https://strong.test/c', str(DAY), '媒体', relevance=50, category='资本')
     academic = Article('脑电论文', 'https://strong.test/a', str(DAY), '期刊', relevance=50, category='学术')
     assert effective_relevance(capital, scoring) == 60
     assert shortlist_score(capital, DAY, scoring) == 60
-    assert ranking_score(capital, DAY, scoring) == 60
+    assert ranking_score(capital, DAY, scoring) == 50
     assert shortlist_score(academic, DAY, scoring) == 50
     assert ranking_score(academic, DAY, scoring) == 50
     apply_assessment(capital, {'relevance':50, 'accept':True, 'category':'资本', 'tags':[]}, scoring)
@@ -67,7 +97,7 @@ def test_eeg_papers_without_emotion_recognition_get_only_a_small_discount():
                        relevance=80, category='行业')
     assert effective_relevance(plain, scoring) == 76
     assert shortlist_score(plain, DAY, scoring) == 76
-    assert ranking_score(plain, DAY, scoring) == 76
+    assert ranking_score(plain, DAY, scoring) == 80
     assert effective_relevance(emotion, scoring) == 80
     assert effective_relevance(english, scoring) == 80
     assert effective_relevance(industry, scoring) == 80
@@ -114,3 +144,37 @@ def test_subject_cannot_be_invented():
     assert a.subject==''
     apply_assessment(a,dict(row,subject='清华大学团队'))
     assert a.subject=='清华大学团队'
+
+def test_active_delivery_contract():
+    from pathlib import Path
+    from brainsong.pipeline import load
+    cfg, _, _ = load(Path(__file__).resolve().parents[1])
+    assert (cfg['shortlist_items'], cfg['max_items'], cfg['minimum_recommendation_score']) == (12, 7, 45)
+    assert cfg['max_category_items'] == cfg['max_competitor_items'] == 3
+    assert cfg['max_academic_items'] == cfg['max_company_items'] == 2
+    assert cfg['wechat_title_leads']['max_items'] == 1
+    assert cfg['cross_day_dedup_days'] == 60
+    assert not cfg['section_refill']['enabled'] and not cfg['major_releases']['enabled']
+    assert cfg['routing']['limits']['竞品补搜'] == 8
+    assert sum(cfg['routing']['limits'].values()) == 75
+
+
+def test_reserves_only_qualified_and_unseen(tmp_path):
+    from pathlib import Path
+    from datetime import timedelta
+    from brainsong.pipeline import load, reuse_approved
+    cfg, _, _ = load(Path(__file__).resolve().parents[1])
+    state = State(tmp_path / 'weekly.sqlite3')
+    rows = [Article(name, 'https://example.org/' + str(i), str(DAY-timedelta(days=age)),
+                    '行业媒体', summary='公司公布了新型脑电设备的应用进展及主要产品参数。',
+                    relevance=99, content_verified=True, source_kind='media')
+            for i,(name,age) in enumerate([('甲企业推出耳机',6), ('乙科技完成融资',7),
+                                          ('丙公司发布新设备',5),('丁企业收购平台',4)])]
+    rows[2].content_verified = False
+    state.mark([rows[3]], DAY, 'sent')
+    state.put('approved_week', [a.record() for a in rows])
+    state.retain_candidates(rows, DAY)
+    state.prune(DAY,3)
+    result = reuse_approved(state, DAY, cfg, [], object(), object())
+    assert [a.title for a in result] == [rows[0].title]
+    state.close()

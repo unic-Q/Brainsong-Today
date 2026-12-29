@@ -59,6 +59,8 @@ class OfficialGLM:
         self._search_results = {}
         self.engine = 'search_std'  # legacy profiles without a registered plan
         self.search_key = os.environ.get('DOUBAO_SEARCH_API_KEY','').strip()
+        self.fallback_search_key = os.environ.get('DOUBAO_SEARCH_FALLBACK_API_KEY', '').strip()
+        self.search_slot = 'primary'
         self.savings = {"search_hits": 0, "compact_json_bytes": 0}
 
     @staticmethod

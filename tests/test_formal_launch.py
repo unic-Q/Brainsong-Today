@@ -14,7 +14,7 @@ ROOT=Path(__file__).resolve().parents[1]
 def item(n,category='学术',age=1,score=70,domain='example.org',failed=False):
     return Article(f'脑电消息{n}',f'https://{domain}/{n}',str(DAY-timedelta(days=age)), '媒体',
                    summary='' if failed else '已有可靠的原始摘要，包含已证实的脑电产品信息。',
-                   relevance=score,category=category,summary_kind='failed' if failed else 'source')
+                   source_kind='media',relevance=score,category=category,summary_kind='failed' if failed else 'source')
 
 
 def test_old_high_score_cannot_evict_recent_within_category(tmp_path):

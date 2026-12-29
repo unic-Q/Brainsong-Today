@@ -153,6 +153,16 @@ class Reader:
         raise ValueError("重定向过多")
 
     def get(self, url):
+        failed = self.__dict__.setdefault('_failed_reads', set())
+        if url in failed:
+            raise ValueError("本轮已读取失败")
+        try:
+            return self._get_once(url)
+        except Exception:
+            failed.add(url)
+            raise
+
+    def _get_once(self, url):
         p = urlsplit(url)
         root = f"{p.scheme}://{p.netloc}"
         if root not in self.robots:
