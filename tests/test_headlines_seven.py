@@ -42,14 +42,14 @@ def test_select_and_render_seven(tmp_path):
     state.close()
 
 
-def test_pipeline_replenishes_failed_summaries(tmp_path, monkeypatch):
+def test_pipeline_keeps_highest_ranked_news_when_summary_fails(tmp_path, monkeypatch):
     import brainsong.pipeline as pipeline
     root = __import__('pathlib').Path(__file__).resolve().parents[1]
     cfg, policy, _ = pipeline.load(root)
     cfg['search_enabled'] = False
     cfg['scoring']['source_domains']['example.org'] = [85, 75]
     rows = [Article(f'脑电耳机{"融资" if i%3 == 1 else "新品"}{i}', f'https://example.org/{i}', str(DAY), '测试',
-                    relevance=90, summary='脑电耳机支持课堂中的学习状态监测。', category=['行业','资本','政策'][i%3]) for i in range(12)]
+                    relevance=100 if i == 0 else 90, summary='脑电耳机支持课堂中的学习状态监测。', category=['行业','资本','政策'][i%3]) for i in range(12)]
     monkeypatch.setattr(pipeline, 'load', lambda root: (dict(cfg, routing=None), policy, [{'id': 'test', 'kind': 'html'}]))
     monkeypatch.setattr(pipeline, 'api_key', lambda: 'test-no-network')
     monkeypatch.setattr(pipeline, 'collect_source', lambda *args, **kwargs: rows)
@@ -66,6 +66,12 @@ def test_pipeline_replenishes_failed_summaries(tmp_path, monkeypatch):
             item.summary = ''
     monkeypatch.setattr(pipeline, 'summarize', summary)
     result = pipeline.run(tmp_path, DAY)
+    from pathlib import Path
+    import json
+    brief = json.loads(Path(result['report']).with_name('brief.json').read_text(encoding='utf8'))
+    top = brief['items'][0]
+    assert top['url'] == 'https://example.org/0'
+    assert not top['summary'] and top['summary_kind'] == 'link_only'
     assert result['items'] == 7
     assert result['calls'] == {'search': 0, 'chat': 0}
 

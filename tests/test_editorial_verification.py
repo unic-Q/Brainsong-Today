@@ -485,3 +485,44 @@ def test_first_disclosure_requires_original_evidence():
     item.body = '2026年8月1日完成融资。'
     inspect_event(item, Review())
     assert not item.disclosure_date
+
+
+def test_bad_quote_keeps_story_and_valid_date_but_not_invented_text():
+    state = State(':memory:')
+    class AI:
+        def chat(self, *args, **kwargs):
+            return dict(relevant=True, single_event=True, event_date='2026-09-12',
+                        date_quote='9月12日', focus_quote='某企业融资五千万', subject='虚构公司',
+                        focus_title='未经证实的标题')
+    item = Article('产品发布', 'https://example.org/event', str(DAY), '媒体',
+                   body='9月12日，企业发布了新一代脑电采集产品。', date_evidence='article_meta')
+    assert verify_finalist(item, None, AI(), state, DAY)
+    assert item.event_date == '2026-09-12' and not item.in_window(DAY, {'行业':3}, True)
+    assert not item.subject and not item.display_title and not item.summary
+    state.close()
+
+
+def test_technical_failure_does_not_veto_a_story_but_contradiction_does():
+    state = State(':memory:')
+    class AI:
+        def chat(self, *args, **kwargs):
+            return self.response
+    ai = AI()
+    for response, expected in [
+        (None, True), ({'relevant':True, 'single_event':False}, True),
+        ({'relevant':False, 'focus_quote':123}, False),
+        ({'relevant':True, 'contradicted':True, 'contradiction_quote':'公司否认完成融资'}, False)]:
+        ai.response = response
+        item = Article('脑机企业完成融资', 'https://example.org/capital', str(DAY), '媒体',
+                       body='公司否认完成融资。', date_evidence='article_meta')
+        assert verify_finalist(item, None, ai, state, DAY) is expected
+    state.close()
+
+
+def test_unreadable_scored_news_keeps_original_link():
+    state = State(':memory:')
+    item = Article('脑电耳机正式发布', 'https://example.org/x', str(DAY), '媒体', relevance=95)
+    assert verify_finalist(item, object(), object(), state, DAY)
+    assert not item.summary and item.summary_kind == 'link_only'
+    assert item.url in render([item], DAY)[1]
+    state.close()

@@ -1,13 +1,11 @@
 from datetime import date
 from pathlib import Path
 
-import pytest
 
 from brainsong import pipeline
 from brainsong.competitors import competitor_event, low_signal_title
 from brainsong.editor import render
 from brainsong.model import Article
-from brainsong.provider import QualityError
 from brainsong.recovery import SelectionAudit
 from brainsong.state import State
 from brainsong.verification import inspect_event
@@ -46,8 +44,10 @@ def test_exact_typographic_evidence_and_alias():
                        ('subject', '其他厂商')]:
         original = ai.answer[key]
         ai.answer[key] = wrong
-        with pytest.raises(QualityError):
-            inspect_event(row, ai, aliases=aliases)
+        checked = inspect_event(row, ai, aliases=aliases)
+        assert checked[0]
+        for field, index in [('event_date', 1), ('focus_quote', 2), ('subject', 4)]:
+            assert checked[index] == ('' if field == key else result[index])
         ai.answer[key] = original
 
 
