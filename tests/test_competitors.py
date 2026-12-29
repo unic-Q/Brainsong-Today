@@ -74,7 +74,7 @@ def test_competitor_quota_refills_with_other_news():
     cfg, _, _ = load(Path(__file__).resolve().parents[1])
     day = date(2026, 12, 1)
     rows = [Article(f'动态{i}', f'https://example.org/{i}', str(day), '测试',
-                    category=['行业', '资本', '政策'][i % 3], relevance=100 if i < 6 else 65,
+                    category=['行业', '资本', '政策'][i % 3], relevance=100 if i < 6 else 85,
                     competitor_event='竞品动态' if i < 6 else '') for i in range(12)]
     cfg['scoring']['category_weights'] = dict.fromkeys(cfg['windows'], 1)
     state = State(':memory:')

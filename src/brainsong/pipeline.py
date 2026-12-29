@@ -130,8 +130,11 @@ def load(root):
     margin = cfg.get('replacement_margin', 1.25)
     if not isinstance(margin, (int, float)) or not 1 < margin <= 2:
         raise ValueError('替换候选优势系数必须大于1且不超过2')
-    if cfg.get('shortlist_items', 10) != 10:
-        raise ValueError('当前两轮方案入围池必须为10条')
+    if cfg.get('shortlist_items', 12) != 12:
+        raise ValueError('当前两轮方案入围池必须为12条')
+    minimum = cfg.get('minimum_recommendation_score', 45)
+    if not isinstance(minimum, (int, float)) or not 0 <= minimum <= 100:
+        raise ValueError('最低推荐分必须为0至100')
     if cfg.get('policy_scope') != 'china':
         raise ValueError('政策范围必须限定为中国国内')
     for topic in cfg['search_topics']:
@@ -556,9 +559,9 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
             progress('refill analysis safety limit', ready=len(picks), deferred=len(remaining))
             break
         qualified = [a for a in accepted if a.identity not in rejected]
-        have_ten = len(qualified) >= cfg.get('shortlist_items', 10)
-        if len(picks) >= cfg['max_items'] and have_ten:
-            cutoff = sorted((shortlist_score(a, today, scoring) for a in qualified), reverse=True)[9]
+        shortlist_full = len(qualified) >= cfg.get('shortlist_items', 12)
+        if len(picks) >= cfg['max_items'] and shortlist_full:
+            cutoff = sorted((shortlist_score(a, today, scoring) for a in qualified), reverse=True)[cfg.get('shortlist_items', 12) - 1]
             promising = [a for a in remaining if a.published and estimate(a) > cutoff * 1.1]
             if not promising or extra_batches >= cfg.get('max_extra_batches', 1):
                 break
@@ -592,7 +595,7 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
         batch = []
         blocked = set()
         for offset, item in enumerate(raw, 1):
-            if (ai and known_blocked and not item.body and not item.content_verified
+            if (ai and ('mp.weixin.qq.com' in item.url or not usable_summary(item.source_summary or item.summary, item.title)) and known_blocked and not item.body and not item.content_verified
                     and item.date_evidence != 'arxiv_version' and known_blocked(item.url)
                     and all(known_blocked(s['url']) for s in item.sources if s.get('url'))):
                 audit.count(item, 'blocked_before_ai')
@@ -676,12 +679,16 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
         for item in batch:
             audit.count(item, 'analysed')
             audit.count(item, 'approved' if id(item) in approved_ids else 'screened_out')
-        # Spend full-page checks only on the current leading ten candidates.
-        # Refill with the next ten if any page or event fails verification.
+        # Spend full-page checks only on the current leading candidates.
+        # Refill with the next batch if any page or event fails verification.
         finalists = [a for a in accepted if a.identity not in rejected and not a.content_verified]
         finalists.sort(key=lambda a: (shortlist_score(a, today, scoring),
                                      estimated_relevance(a, cfg), a.identity), reverse=True)
-        for item in finalists[:cfg.get('shortlist_items', 10)]:
+        for index, item in enumerate(finalists):
+            if index >= cfg.get('shortlist_items', 12) and len(select(
+                    [a for a in accepted if a.content_verified and a.identity not in rejected],
+                    state, today, cfg)) >= cfg['max_items']:
+                break
             verification_counts['checked'] += 1
             failures = []
             if not verify_finalist(item, reader, provider, state, today, offline=offline or no_ai,
@@ -724,7 +731,7 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
                 progress('already covered rejected')
                 continue
             if router:
-                router.reads[item.identity] = True
+                router.reads[item.identity] = item.verification_basis != 'summary_only'
             audit.count(item, 'verified')
         if ai and batch:
             verified = [a for a in accepted if a.content_verified and a.identity not in rejected]
@@ -776,7 +783,43 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
              unreadable=verification_counts['unreadable_or_unverifiable'],
              old_event=verification_counts['old_event'],
              previously_covered=verification_counts['previously_covered'])
+    if cfg.get('lookback_days') == 3 and ai:
+        approved = [a for a in accepted if a.content_verified and a.identity not in rejected
+                    and a not in picks and a.accepted and a.relevance is not None]
+        state.put('round_reserves', [a.record() for a in approved])
     return pool, picks
+
+
+def reuse_approved(state, today, cfg, picks, provider, reader):
+    """Only already verified, unsent runners-up. No additional search or relevance scoring."""
+    saved = {}
+    history = state.recent_sent_events(today, cfg.get('cross_day_dedup_days', 60))
+    for value in state.get('approved_week', []) + state.get('round_reserves', []):
+        item = Article(**value)
+        if (item.content_verified and item.accepted and item.relevance is not None
+                and item.in_window(today, {item.category: 7}, True)
+                and not state.sent(item) and not state.deleted(item)
+                and ranking_score(item,today,cfg.get('scoring')) >= cfg['minimum_recommendation_score']
+                and (item.source_summary or item.summary)
+                and not any(same_event(item, prior) for prior in history + picks)):
+            saved[item.identity] = item
+    expanded = dict(cfg, windows=dict.fromkeys(cfg['windows'], 7), strict_event_freshness=True)
+    result = list(picks)
+    pending = merge(list(saved.values()))
+    while pending and len(result) < cfg['max_items']:
+        selected = select(pending, state, today, expanded, reserved=result)
+        new = [a for a in selected if a not in result]
+        if not new:
+            break
+        for item in new:
+            pending.remove(item)
+            if not any(same_event(item, a) for a in result) and (
+                    display_summary(item.summary, item.title)
+                    or finish_item(item, expanded, state, provider, reader, today, offline=False, no_ai=False)):
+                result.append(item)
+    state.put('round_reserves', [])
+    state.put('approved_week', [a.record() for a in saved.values()])
+    return result
 
 
 def append_backfill(picks, extra, cfg, days, state, provider, today):
@@ -834,6 +877,8 @@ def monthly_competitors(cfg, rules, exclusions, state, provider, reader, today, 
     router = getattr(provider, 'router', None)
     if router:
         candidates.extend(router.month)
+        if not cached_only:
+            candidates.extend(router.monthly_competitors())
         cached_only = True
     for spec in sources:
         if (cached_only or not spec.get('enabled', True) or spec.get('kind') == 'search'
@@ -879,7 +924,8 @@ def monthly_competitors(cfg, rules, exclusions, state, provider, reader, today, 
                 state.error(today, source + ':bing', exc)
                 source_stats.append(source_failure_report(source + ':bing', 'failed', exc))
         candidates.extend(found)
-    candidates = [a for a in candidates if competitor_event(a, cfg) and not state.sent(a)]
+    candidates = [a for a in candidates if competitor_event(a, cfg) and not state.sent(a)
+                  and a.identity not in cfg.get('_already_checked', set())]
     # Cached finalists also need event-date verification and comparison with today's history.
     for item in candidates:
         item.content_verified = False
@@ -924,11 +970,14 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
     state_path = Path(state_path) if state_path else (":memory:" if offline else root / "state/brainsong.sqlite3")
     state = State(state_path)
     history_snapshot = None
-    if not send and not offline:
+    if not send:
         preview = state.snapshot()
         state.close()
         state = preview
-        add_prior_previews(state, root / 'reports', today, cfg.get('cross_day_dedup_days', 60))
+        # The snapshot is disposable. Keep explicit deletions but ignore delivery history.
+        with state.db:
+            for table in ('delivered','policy_delivered','sent_events'):
+                state.db.execute('DELETE FROM ' + table)
         # Monthly backfill also needs the candidates from before the three-day prune.
         history_snapshot = state.snapshot()
     provider = OfficialGLM(key, cfg["ai"]["model"])
@@ -1150,7 +1199,9 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
                 picks = major.include_release(picks, extra, release_cfg, state, provider, today,
                                               cfg['lookback_days'])
             log('major_review', pending=len(releases))
-        if (supplemental and not cached_only and not resume and cfg['lookback_days'] < 7
+        if supplemental and cfg['lookback_days'] < 7:
+            picks = reuse_approved(state, today, cfg, picks, provider, reader)
+        if (supplemental and not router and not cached_only and not resume and cfg['lookback_days'] < 7
                 and cfg.get('section_refill', {}).get('enabled') and len(picks) < cfg['max_items']):
             log('phase', name='weekly', lookback_days=7)
             audits['weekly'] = SelectionAudit()
@@ -1161,28 +1212,31 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
             progress('section refill complete', added=len(picks) - before)
         if (supplemental and cfg.get('competitors') and cfg.get('max_competitor_items', 3)
                 and len(picks) < cfg['max_items'] and cfg['lookback_days'] < 30
-                and not any(a.competitor_event for a in picks)):
+                and sum(bool(a.competitor_event) for a in picks) < cfg['max_competitor_items']):
             progress('monthly competitor search start')
             log('phase', name='monthly', lookback_days=30)
             audits['monthly'] = SelectionAudit()
             before = len(picks)
-            monthly_cfg = dict(cfg, max_competitor_items=min(cfg['max_competitor_items'],
-                                                              cfg['max_items'] - before))
+            available = cfg['max_competitor_items'] - sum(bool(a.competitor_event) for a in picks)
+            checked = {a.identity for a in pool if a.relevance is not None}
+            monthly_cfg = dict(cfg, _already_checked=checked | {a.identity for a in picks},
+                               max_competitor_items=min(available, cfg['max_items'] - before))
             backfill = monthly_competitors(monthly_cfg, rules, exclusions, history_snapshot or state,
                                            provider, reader, today, progress, source_stats,
                                            date_checks, cached_only=cached_only or resume, no_ai=no_ai,
                                            sources=sources, audit=audits['monthly'])
             picks = append_backfill(picks, backfill, cfg, 30, state, provider, today)
             progress('monthly competitor search complete', selected=len(picks) - before)
-        picks.sort(key=lambda a: (ranking_score(a, today, cfg.get('scoring')), shortlist_score(a, today, cfg.get('scoring')), a.identity), reverse=True)
-        for item in picks:
-            item.recommendation_score = ranking_score(item, today, cfg.get('scoring'))
         log('phase', name='final')
         detect_product_launches(picks, provider, state, today, offline=offline, no_ai=no_ai)
         enrich_product_pages(picks, sources, provider, reader, state, today, offline=offline)
         if supplemental and not cached_only and not resume:
             unreadable = list(router.wx.values()) if router else audits['daily'].unreadable
             picks = fill_title_leads(picks, unreadable, cfg, rules, exclusions, state, today)
+        picks = [a for a in picks if ranking_score(a, today, cfg.get('scoring')) >= cfg.get('minimum_recommendation_score', 45)]
+        picks.sort(key=lambda a: (ranking_score(a, today, cfg.get('scoring')), shortlist_score(a, today, cfg.get('scoring')), a.identity), reverse=True)
+        for item in picks:
+            item.recommendation_score = ranking_score(item, today, cfg.get('scoring'))
         title_count = sum(a.summary_kind == 'wechat_title' for a in picks)
         progress('公众号标题线索', selected=title_count)
         for item in pool:
@@ -1285,6 +1339,24 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
             search_hits=getattr(provider, 'savings', {}).get('search_hits', 0))
         logs = root / "logs"
         logs.mkdir(exist_ok=True)
+        troubled = state.source_health(today)
+        recent = state.recent_sent_events(today, 7)
+        replacement_sites = []
+        failed_hosts = {row['host'] for row in troubled}
+        for article in recent:
+            for source in article.sources:
+                host = (urlsplit(source.get('url', '')).hostname or '').lower()
+                if (host and host not in failed_hosts and
+                        all(site['host'] != host for site in replacement_sites) and
+                        source_factor(article, cfg.get('scoring')) >= .7):
+                    replacement_sites.append({'host': host, 'name': source.get('name', host),
+                                              'example_title': article.title,
+                                              'example_url': source.get('url', '')})
+        for row in troubled:
+            row['recommendations'] = replacement_sites[:2]
+            row['status'] = '待报告与复核；未自动剔除'
+        (logs / f"{today.isoformat()}-source-health.json").write_text(
+            json.dumps(troubled, ensure_ascii=False, indent=2), encoding='utf-8')
         (logs / f"{today.isoformat()}-ai.json").write_text(json.dumps({"calls": provider.calls, "usage": provider.usage,
                                                                    "responses": provider.diagnostics, "savings": getattr(provider, "savings", {})}, ensure_ascii=False, indent=2), encoding="utf-8")
         rows = state.db.execute("SELECT day,stage,detail FROM errors WHERE day=?", (today.isoformat(),)).fetchall()

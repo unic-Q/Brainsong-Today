@@ -63,7 +63,7 @@ def test_wechat_titles_never_displace_news():
             article('国内首款脑电耳机正式发布并开售', URL.replace('234', '236'))]
     full = Article('其他新闻', 'https://example.org/verified', str(DAY), '媒体', relevance=61)
     picks = fill_title_leads([full], rows, *ARGS, state, DAY)
-    assert len(picks) == 3 and full in picks
+    assert len(picks) == 2 and full in picks
     assert fill_title_leads([full], rows, dict(CFG, max_items=1), *ARGS[1:], state, DAY) == [full]
     same = Article(rows[0].title, 'https://example.org/same', str(DAY), '媒体', relevance=89)
     assert fill_title_leads([same], rows[:1], *ARGS, state, DAY) == [same]

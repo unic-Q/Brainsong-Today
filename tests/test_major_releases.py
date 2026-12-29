@@ -118,7 +118,7 @@ def test_targeted_alternate_and_budget():
     assert len(calls) == len(watch.plan['queries']) + 1
 
 
-def test_end_to_end_major_release_from_unrelated_brand(tmp_path, monkeypatch):
+def test_no_fourteen_day_exception_for_major_release(tmp_path, monkeypatch):
     cfg = dict(CFG, section_refill={'enabled': False}, competitors={'全域智能': ['全域智能']},
                max_items=1, brain_model_queries=[], overseas_giant_queries=[])
     monkeypatch.setattr(pipeline, 'load', lambda root: (dict(cfg, routing=None), POLICY, []))
@@ -149,11 +149,8 @@ def test_end_to_end_major_release_from_unrelated_brand(tmp_path, monkeypatch):
     monkeypatch.setattr(OfficialGLM, 'chat', chat)
     result = pipeline.run(tmp_path, DAY)
     path = Path(result['report'])
-    assert '重点补报' in path.read_text(encoding='utf-8')
-    row = json.loads(path.with_name('brief.json').read_text(encoding='utf-8'))['items'][0]
-    assert row['event_date'] == '2026-12-09' and not row['competitor_event']
-    funnel = json.loads(path.with_name('selection.json').read_text(encoding='utf-8'))
-    assert funnel['major_backfill'] == 1 and funnel['major_regions']['海外']['verified'] == 1
+    assert '重点补报' not in path.read_text(encoding='utf-8')
+    assert result['items'] == 0
 
 
 def test_report_age_and_official_ownership():

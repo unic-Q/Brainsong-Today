@@ -56,11 +56,9 @@ def test_ringfenced_budget_diversity_and_retry(monkeypatch):
         sites = Counter(s['domain'] for s in router.stats if s.get('bucket') == channel)
         assert sum(sites.values()) == 10 and max(sites.values()) <= 3
     assert not router.extra('脑电设备', '', '同题补搜', 'oneWeek')
-    jobs = supplement_sources(CATEGORIES, [], router.cfg, [], router.provider, None, DAY, policy['rules'])
-    for label, fetch in jobs:
-        if label.startswith('分栏补搜'):
-            fetch()
-    assert len(calls) == 71 and router.spent()['分栏补搜'] == 8
+    list(router.monthly_competitors())
+    assert all(c['TimeRange'] == 'OneMonth' for c in calls[63:])
+    assert len(calls) == 71 and router.spent()['竞品补搜'] == 8
     for n in range(6):
         router.lookup('公众号追溯', '国内', 'ithome', f'脑电模型{n}')
     assert len(calls) == sum(router.spent().values()) == 75

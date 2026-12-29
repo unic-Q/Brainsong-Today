@@ -123,7 +123,8 @@ competitors:
   脑韵科技: [脑韵科技]
   神舞科技: [神舞科技, NeuroDance]
   心可启境科技: [心可启境科技, 心可启境]
-shortlist_items: 10
+shortlist_items: 12
+minimum_recommendation_score: 45
 max_academic_items: 2
 max_category_items: 3
 max_company_items: 2
@@ -214,7 +215,7 @@ overseas_giant_queries:
   - '(苹果 OR Apple OR 微软) (脑电 OR 神经接口 OR 脑机接口)'
 # 重点机构独立追踪。首次发布和二次报道分别核验，普通日报仍为三天。
 major_releases:
-  enabled: true
+  enabled: false
   days: 14
   max_candidates: 6
   max_alternates: 2
@@ -286,7 +287,7 @@ search_topics:
   学术: 研究
 # 仅在短周期日报仍有空位时，按缺失类别补充近七天公开报道。
 section_refill:
-  enabled: true
+  enabled: false
   alternate_per_category: 1
   max_candidates: 12
   queries:

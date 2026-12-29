@@ -1,7 +1,7 @@
-# 每日上限 75。前八项合计 47，开放发现 16，分栏补搜 8，公众号追溯 4。
+# 每日上限 75。前八项合计 47，开放发现 16，竞品补搜 8，公众号追溯 4。
 enabled: true
 engine: doubao_custom
-limits: {核心: 6, 国内竞品: 10, 海外竞品: 10, 资本: 6, 学术: 3, 政策: 3, 重点: 7, 机动: 2, 开放发现: 16, 分栏补搜: 8, 公众号追溯: 4}
+limits: {核心: 6, 国内竞品: 10, 海外竞品: 10, 资本: 6, 学术: 3, 政策: 3, 重点: 7, 机动: 2, 开放发现: 16, 竞品补搜: 8, 公众号追溯: 4}
 # 每家网站每轮最多承担 6 次定向搜索，同一地区的竞品查询最多承担 3 次。
 site_cap: 6
 competitor_site_cap: 3
@@ -26,12 +26,6 @@ open_queries:
 open_reserve: 脑电 天使轮
 netease_accounts:
   T1464069146195: 神经新境
-# 只使用独立的 8 次分栏额度，首个查询无结果时才发起该栏第二次查询。
-refill:
-  资本: [国内, [36kr, stcn, cyzone, chinaventure, cls-alt], 脑电 融资, 脑机接口 天使轮]
-  行业: [国内, [ithome, jiqizhixin, qbitai, leiphone, bciwiki], 脑电耳机 发布, 脑机接口 获批]
-  学术: [海外, [pubmed, nature-neuro, mit-lab], EEG foundation model, EEG decoding]
-  政策: [国内, [miit-wap, gov, most, shanghai, beijing], 脑电 标准, 脑机接口 监管]
 # 机动额度优先补官方源访问失败，剩余用于可信公众号发现。
 fallback:
   国内: [bciwiki, qbitai, zhidx, ithome]

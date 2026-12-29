@@ -50,6 +50,11 @@ def title_candidate(original, cfg, rules, exclusions, today):
     lead = Article(title, original.url, original.published, name, date_evidence='search',
                    summary_kind='wechat_title', source_kind='unknown',
                    source_authority=40, source_recognition=40)
+    # Registered account tiers are distinct from anonymous platform publishers.
+    for tier, names in options.get('tiers', {}).items():
+        if name in names:
+            lead.source_authority, lead.source_recognition = {'S':(85,70),'A':(75,65),'B':(65,55)}[tier]
+            break
     if not prepare(lead, rules, exclusions) or not lead.accepted or lead.exploration:
         return None
     if lead.category == '政策' or not lead.in_window(today, {lead.category: 3}, True):

@@ -14,7 +14,7 @@ from .wechat_leads import identify_account, title_candidate
 
 WX = 'mp.weixin.qq.com'
 MAX = dict(核心=6, 国内竞品=10, 海外竞品=10, 资本=6, 学术=3, 政策=3, 重点=7, 机动=2,
-           开放发现=16, 分栏补搜=8, 公众号追溯=4)
+           开放发现=16, 竞品补搜=8, 公众号追溯=4)
 DAILY_LIMIT = sum(MAX.values())
 
 
@@ -59,14 +59,8 @@ def load_plan(plan, sources):
     for account, name in plan.get('netease_accounts', {}).items():
         if not re.fullmatch(r'T[0-9]+', str(account)) or not isinstance(name, str) or not name.strip():
             raise ValueError('网易号需同时配置账号和名称')
-    for region, pool, *terms in plan['refill'].values():
-        check_terms(region, terms)
-        if len(terms) > 2:
-            raise ValueError('每栏最多两次补搜')
-        if not pool or any(sites[i]['region'] != region for i in pool):
-            raise ValueError('分栏补搜来源与区域不符')
     for label, region, pool, terms in plan['routes']:
-        if label not in limits or label in ('开放发现','分栏补搜','公众号追溯') or not pool or any(sites[i]['region'] != region for i in pool):
+        if label not in limits or label in ('开放发现','竞品补搜','公众号追溯') or not pool or any(sites[i]['region'] != region for i in pool):
             raise ValueError('搜索来源与区域不符')
         if any(not q.strip() or len(q)>70 or bool(re.search('[一-龥]', q)) != (region=='国内') for q in terms):
             raise ValueError('检索词与区域不符')
@@ -306,7 +300,7 @@ class Router:
         pool=pool[index%len(pool):]+pool[:index%len(pool)]
         competitor = bucket in ('国内竞品','海外竞品')
         options = [site for site in pool
-                   if (bucket in ('分栏补搜','公众号追溯') or self.site_usage[self.hosts[site]] < self.plan['site_cap'])
+                   if (bucket in ('竞品补搜','公众号追溯') or self.site_usage[self.hosts[site]] < self.plan['site_cap'])
                    and (not competitor or self.competitor_usage[self.hosts[site]] < self.plan['competitor_site_cap'])]
         if not options:
             log('deferred', query=term, reason='site_cap', topic=bucket)
@@ -315,7 +309,7 @@ class Router:
             domain = self.hosts[site]
             return self.rank(site, term) + self.site_usage[domain] + (self.competitor_usage[domain] if competitor else 0)
         site = min(options, key=priority)
-        window='oneMonth' if bucket=='重点' else 'oneWeek'
+        window='oneMonth' if bucket=='竞品补搜' else 'oneWeek'
         old = len(self.done)
         rows = self.lookup(bucket,region,site,term,window,protected)
         if len(self.done) > old:
@@ -324,13 +318,17 @@ class Router:
                 self.competitor_usage[self.hosts[site]] += 1
         return rows
 
-    def refill(self, category):
-        region, pool, *terms = self.plan['refill'][category]
-        for index, term in enumerate(terms):
-            rows = self.target('分栏补搜', region, pool, term, index, protected=True)
-            if rows:
-                return rows
-        return []
+    def monthly_competitors(self):
+        # Alternate domestic and overseas brands, rotating the start each day.
+        groups = [r for r in self.plan['routes'] if r[0] in ('国内竞品','海外竞品')]
+        for i in range(self.plan['limits']['竞品补搜']):
+            if not groups or self.provider.search_overdue:
+                break
+            _,region,pool,terms = groups[i % len(groups)]
+            pos = (self.today.toordinal() * 4 + i // len(groups)) % len(terms)
+            rows = self.target('竞品补搜', region, pool, terms[pos], pos, protected=True)
+            yield from from_search(rows, '行业')
+
 
     def extra(self,query,domain,topic,recency):
         region='国内' if re.search('[一-龥]',query) else '海外'

@@ -38,10 +38,15 @@ def dictionary_result(url: str) -> bool:
     return any(host == d or host.endswith('.' + d) for d in domains)
 
 
+def effective_day(item):
+    return item.disclosure_date or item.event_date or min((v for v in (item.first_reported, item.published) if v), default='')
+
+
 def freshness_factor(item, today: date, scoring=None) -> float:
     """Calendar-day tiers; date-only sources cannot support exact 24h ages."""
     try:
-        age = (today - date.fromisoformat((item.event_date or item.first_reported or item.published)[:10])).days
+        day = effective_day(item)
+        age = (today - date.fromisoformat(day[:10])).days
     except ValueError:
         return 0.0
     if not 0 <= age < 30:
@@ -97,7 +102,7 @@ def verified_arxiv_date(item) -> bool:
 
 
 def category_factor(item, scoring=None) -> float:
-    """Business-priority multiplier shared by both independent score stages."""
+    """Business-priority multiplier for acquisition and first-stage selection."""
     weights = (scoring or {}).get('category_weights', {})
     return float(weights.get(item.category, 1.0))
 
@@ -127,7 +132,7 @@ def shortlist_score(item, today: date, scoring=None) -> float:
 
 def ranking_score(item, today: date, scoring=None) -> float:
     # Never mutate base score: repeated selection must not compound decay.
-    return round(effective_relevance(item, scoring) * source_factor(item, scoring), 4)
+    return round(min(100, max(0, item.relevance if item.relevance is not None else item.score)) * source_factor(item, scoring), 4)
 
 
 def star_text(score):
@@ -212,6 +217,8 @@ class Article:
     source_authority: float | None = None
     source_recognition: float | None = None
     content_verified: bool = False
+    verification_basis: str = ""
+    disclosure_date: str = ""
     major_backfill: bool = False
 
     def __post_init__(self):
@@ -244,7 +251,7 @@ class Article:
 
     def in_window(self, today: date, windows: dict, use_first_reported=False) -> bool:
         try:
-            value = (self.event_date or self.first_reported or self.published) if use_first_reported else self.published
+            value = effective_day(self) if use_first_reported else self.published
             age = (today - date.fromisoformat(value[:10])).days
             return 0 <= age < windows[self.category]
         except (ValueError, KeyError):
