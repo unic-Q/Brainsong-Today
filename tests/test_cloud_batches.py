@@ -208,10 +208,11 @@ def test_expired_articles_never_fetch_or_score(tmp_path, monkeypatch):
     state.close()
 
 
-def test_failed_summary_refills_instead_of_stopping(tmp_path, monkeypatch):
+def test_failed_summary_keeps_original_ranked_link(tmp_path, monkeypatch):
     state, _, _, picks = run_batch(tmp_path, monkeypatch, [make_item(i) for i in range(15)], True)
     assert len(picks) == 7
-    assert all(not a.url.endswith('/0') for a in picks)
+    kept = next(a for a in picks if a.url.endswith('/0'))
+    assert kept.summary_kind == 'link_only' and not kept.summary
     state.close()
 
 
