@@ -181,3 +181,9 @@ def test_offline_fallback_extracts_verified_fact_sentence():
     item.fact_quotes = {'进展状态': SOURCE}
     check([item], Model())
     assert item.summary == SOURCE and item.summary_check == 'source'
+
+def test_long_english_quote_must_still_match_source():
+    text = 'The study of sleep EEG used conditional flow matching for tail prediction. ' * 3
+    item = article('该研究使用条件流匹配预测睡眠脑电极端波谷。', text)
+    check([item], Model(dict(id='1',status='ok',quotes=[text])))
+    assert item.summary_check == 'passed'

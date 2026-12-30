@@ -65,6 +65,7 @@ def test_pipeline_keeps_highest_ranked_news_when_summary_fails(tmp_path, monkeyp
         if item.title.endswith(('0', '1')):
             item.summary = ''
     monkeypatch.setattr(pipeline, 'summarize', summary)
+    monkeypatch.setattr(pipeline.OfficialGLM, 'chat', lambda *args, **kwargs: {'items': []})
     result = pipeline.run(tmp_path, DAY)
     from pathlib import Path
     import json

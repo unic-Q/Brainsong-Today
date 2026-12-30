@@ -19,7 +19,7 @@ TASK = (
     '摘要必须介绍标题对应的主要事件。栏目说明、导航、广告、纯背景及空摘要判unsupported。'
     '非ok时reason用30字内说明具体哪项不符，replacement仅限直接描述目标事件的原句。'
     '每条摘要返回一个结果，status为ok、unsupported或conflict。ok时必须给出支持摘要的原文连续引句列表quotes，'
-    '每段不超过180字。其他情况可用原文中能独立成句且正确的连续中文原句作为replacement，'
+    '中文引句不超过180字，英文不超过480字符。其他情况可用原文中能独立成句且正确的连续中文原句作为replacement，'
     '不得改写、拼接或补充摘要未提及的事实。无法安全修正则留空。'
     '返回{"items":[{"id":"1","status":"ok","quotes":["原句"],"replacement":""}]}。'
 )
@@ -101,7 +101,7 @@ def verdict(item, data, result):
     if result.get('status') == 'ok' and valid_draft(item, item.summary):
         quotes = result.get('quotes')
         if (isinstance(quotes, list) and 0 < len(quotes) <= 10
-                and all(isinstance(q, str) and 2 <= len(q) <= 180 and q in source for q in quotes)
+                and all(isinstance(q, str) and 2 <= len(q) <= (180 if re.search(r"[\u4e00-\u9fff]", q) else 480) and q in source for q in quotes)
                 and supported_claims(item.summary, quotes)):
             return 'passed', item.summary
     replacement = result.get('replacement')
@@ -122,7 +122,7 @@ def valid_draft(item, text):
 REPAIR = (
     '根据各自facts及原文evidence重新写中文摘要。仅概括标题的主要事件，主体在前，'
     '保留数量、单位和限定条件，允许省略。禁止照抄导航、背景、广告和原草稿。'
-    '英文论文用中文概括方法或结果。不猜测时间，不足则留空。每条不超过100字。'
+    '英文论文用中文概括方法或结果。不猜测时间，不足则留空。每条只写一句40至75字，最多一个关键结果，不超过100字。'
     '只返回{"items":[{"id":"1","summary":"..."}]}。'
 )
 
@@ -219,7 +219,7 @@ def review_batch(picks, provider, state, today):
             if (answer.get('status') in ('unsupported', 'conflict')
                     and safe_extract(replacement, original, item) and replacement in data['evidence']):
                 outcome, text = 'corrected', replacement
-            elif (not answer and safe_extract(item.source_summary, original, item)):
+            elif (not answer and (item.body or item.source_excerpt) and safe_extract(item.source_summary, original, item)):
                 outcome, text = 'source', item.source_summary
             if not text:
                 text = original_sentence(item, original)

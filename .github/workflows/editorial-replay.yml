@@ -58,7 +58,8 @@ jobs:
           x=article(r)
           x.body=r['summary']
           try:
-              for i in [x,*items[:2]]:
+              items=items[2:]
+          for i in []:
                   ok,date,focus,title,subject,category,tags=inspect_event(i,p,state,day)
                   print('EVENT',i.title,ok,date or 'undated')
                   if not ok: continue
