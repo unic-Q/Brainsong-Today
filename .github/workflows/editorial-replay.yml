@@ -59,13 +59,6 @@ jobs:
           x.body=r['summary']
           try:
               items=items[2:]
-          for i in []:
-                  ok,date,focus,title,subject,category,tags=inspect_event(i,p,state,day)
-                  print('EVENT',i.title,ok,date or 'undated')
-                  if not ok: continue
-                  i.subject=subject
-                  if focus: i.summary=i.source_summary=focus
-                  if i is x:items.append(i)
               for i in items:
                   i.summary=i.source_summary
                   i.summary_kind='source'
