@@ -90,12 +90,12 @@ def test_failed_review_retains_only_original_or_link():
     assert a.summary == SOURCE and not b.summary
 
 
-def test_skip_non_generated_summaries_and_reject_fabricated_quotes():
+def test_review_non_generated_summaries_and_reject_fabricated_quotes():
     a, b = article(SOURCE), article(PRODUCT)
     a.summary_kind = 'source'
-    model = Model(dict(id=2,status='ok',quotes=['虚构证据']))
+    model = Model(dict(id=1,status='ok',quotes=[SOURCE]), dict(id=2,status='ok',quotes=['虚构证据']))
     check([a,b], model)
-    assert len(model.payload['items']) == 1
+    assert a.summary_check == 'passed'
     assert a.summary == SOURCE and not b.summary
 
 
@@ -123,3 +123,61 @@ def test_duplicate_or_partial_answers_cannot_swap_evidence():
     check([a,b], Model(dict(id=1,status='ok',quotes=[SOURCE]),
                        dict(id=1,status='ok',quotes=[PRODUCT])))
     assert not a.summary and not b.summary
+
+
+def test_directory_and_policy():
+    from brainsong.pipeline import directory_page, directory_articles
+    from brainsong.editor import display_summary
+    item = article('')
+    item.title = '政策文件_首都之窗_北京市人民政府门户网站'
+    item.url = 'https://example.org/index.html'
+    assert directory_page(item)
+    class Reader:
+        def get(self, url):
+            return '<li><time>2026-12-29</time><a href="/1.html">关于脑机接口创新发展的通知</a></li>'
+    assert len(list(directory_articles([item], Reader(), None, False))) == 1
+    item.title = '《关于加快推动脑机接口技术和产业创新发展的若干措施》相关问答_首都之窗'
+    assert not directory_page(item)
+    assert not display_summary('首都之窗门户网站政务信息频道政策服务栏目，内容涵盖地方性法规等。', item.title)
+
+
+def test_main_event_does_not_inherit_experiment_date():
+    background = '2026年11月14日开展脑电实验。'
+    launch = '星海科技推出跨地域同步脑电系统。'
+    item = article('', background + launch)
+    class Events:
+        def chat(self, task, payload, **kwargs):
+            return dict(single_event=True, relevant=True, event_date='2026-11-14',
+                        date_quote=background, events=[
+                            dict(role='main', quote=launch, event_date=''),
+                            dict(role='background', quote=background, event_date='2026-11-14')])
+    assert inspect_event(item, Events())[1] == ''
+
+
+@pytest.mark.parametrize('draft,expected', [(SOURCE, SOURCE), ('星海科技完成10亿元融资。','')])
+def test_site_summary_rewritten_and_rechecked(draft, expected):
+    item = article('门户网站政策服务栏目，内容涵盖地方性法规。')
+    item.summary_kind = 'formatted'
+    class Repair:
+        calls = 0
+        def chat(self, task, payload, **kwargs):
+            self.calls += 1
+            return {'items': [dict(id=1, **[
+                dict(status='unsupported'), dict(summary=draft),
+                dict(status='ok', quotes=[SOURCE])][self.calls-1])]}
+    model = Repair()
+    check([item], model)
+    assert model.calls == 3 and item.summary == expected
+
+
+def test_english_participant_count():
+    assert tokens('131 participants') == tokens('131名参与者')
+
+    assert tokens('38,314 one-second forecasts') == tokens('38314次预测')
+
+
+def test_offline_fallback_extracts_verified_fact_sentence():
+    item = article('门户网站政策服务栏目，内容涵盖地方性法规。')
+    item.fact_quotes = {'进展状态': SOURCE}
+    check([item], Model())
+    assert item.summary == SOURCE and item.summary_check == 'source'

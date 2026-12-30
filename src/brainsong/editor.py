@@ -163,6 +163,9 @@ def relevance_filter(items, provider, cfg, rules, state, today):
             if failed and attempt == 0:
                 size = max(1, len(failed) // 2)
                 queue.extend((failed[i:i+size], 1) for i in range(0, len(failed), size))
+    for item, _, _ in pending:
+        if item.relevance is None:
+            candidate(item, 'assessment_unavailable', detail='两次评分未返回有效结果')
     return [a for a in items if a.accepted]
 
 
@@ -206,6 +209,13 @@ def apply_assessment(item, row, scoring=None, policy_scope=None):
     item.subject = subject.strip() if isinstance(subject, str) and 2 <= len(subject.strip()) <= 80 and subject.strip() in evidence else ''
     if item.source_kind == 'unknown':
         item.accepted = False
+    if not item.accepted:
+        reason = str(row.get('reason') or '模型拒绝')[:80]
+        if kind == 'unknown':
+            reason = '来源无法核验'
+        elif row['accept']:
+            reason = '相关度低于门槛' if effective_relevance(item, scoring) < 60 else '政策范围或日期不符'
+        candidate(item, 'assessment_rejected', detail=reason)
 
 
 def merge_event_reports(items, provider, state, today):
@@ -387,9 +397,14 @@ def short_text(text, limit=100):
     return chosen or text[:limit-1].rstrip() + "…"
 
 
+def boilerplate(text):
+    return bool(re.search(r'门户网站.{0,30}栏目|栏目.{0,10}内容涵盖|当前位置[：:]|网站导航|点击查看全文|'
+                          r'版权所有|免责声明[：:]|扫码关注|欢迎关注.{0,12}公众号|点击阅读原文', text or ''))
+
+
 def usable_summary(text, title=""):
     text = re.sub(r"\s+", " ", text or "").strip()
-    return (len(text) >= 12 and text != title.strip()
+    return (not boilerplate(text) and len(text) >= 12 and text != title.strip()
             and len(re.findall(r"[A-Za-z\u4e00-\u9fff]", text)) >= 8
             and text.casefold() not in {"doc", "pdf", "read more", "click here"}
             and not text.startswith('Abstract page for arXiv paper')
@@ -445,6 +460,10 @@ def summarize(item, provider, state, today):
     source_summary = item.source_summary if usable_summary(item.source_summary, item.title) else ""
     paragraphs = (item.body or item.source_excerpt).splitlines()
     evidence = source_summary[:6000] or "\n".join(paragraphs[:4] + [p for p in paragraphs[4:] if match_rules("", "", p, item.matches)])[:6000]
+    facts = {k:v for k,v in item.fact_quotes.items() if v in (item.body or item.source_excerpt)}
+    if facts:
+        evidence = ('目标事件事实：' + json.dumps(facts, ensure_ascii=False) + '\n' +
+                    '\n'.join(p for p in paragraphs if not boilerplate(p)))[:6000]
     signature = digest(json.dumps([getattr(provider, 'model', ''), item.title, evidence, item.subject,
                                    item.date_evidence, item.published, item.first_reported], ensure_ascii=False))
     cache_key = "summary-v6:" + item.identity
@@ -462,7 +481,7 @@ def summarize(item, provider, state, today):
         state.error(today, "摘要", QualityError("summary_insufficient_evidence"))
         return
     try:
-        value = provider.chat('只根据原始材料写中文事实摘要，摘要单独计算，含标点不超过100个字符；标题、日期、标签、来源与链接不计入。材料充分时目标70至100字。必须以subject指定的事件主体开头，再写动作和结果；不是以报道媒体开头。论文有机构/教授团队就写清；没有明确姓名不得猜测。subject为空时只使用证据中明确的主体。材料不足可更短，严禁扩写无依据的事实。保留重要数字和不确定性。区分报道日期与事件日期，历史政策解读须注明解读或回顾，不得写成刚发布，不随意使用今日。若publication_date为空，表示发布日期未知；first_seen仅是系统首次发现日期，绝不能写成当天发布。不要理由、评分或链接。返回 {"summary":"..."}。',
+        value = provider.chat('只根据原始材料写中文事实摘要，优先概括目标事件事实，忽略历史背景和导航文字，政策优先写具体措施及适用条件，摘要单独计算，含标点不超过100个字符；标题、日期、标签、来源与链接不计入。材料充分时目标70至100字。必须以subject指定的事件主体开头，再写动作和结果；不是以报道媒体开头。论文有机构/教授团队就写清；没有明确姓名不得猜测。subject为空时只使用证据中明确的主体。材料不足可更短，严禁扩写无依据的事实。保留重要数字和不确定性。区分报道日期与事件日期，历史政策解读须注明解读或回顾，不得写成刚发布，不随意使用今日。若publication_date为空，表示发布日期未知；first_seen仅是系统首次发现日期，绝不能写成当天发布。不要理由、评分或链接。返回 {"summary":"..."}。',
                               {"title": item.title, "evidence": evidence, 'subject': item.subject,
                                'publication_date': '' if item.date_evidence == 'recent_first_seen' else item.published,
                                'first_seen': item.first_reported if item.date_evidence == 'recent_first_seen' else ''})

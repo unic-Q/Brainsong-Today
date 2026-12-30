@@ -407,6 +407,43 @@ def title_rule_hits(item):
     return sum(1 for rule in item.matches if match_rule(item.title, rule["groups"]))
 
 
+def directory_page(item):
+    heading = re.split(r'[_|｜]', item.title.strip(), 1)[0].strip()
+    if re.fullmatch(r'(?:政策服务|政策文件|我要找政策|市级部门文件|政策解读|搜索结果|新闻中心|新闻列表|首页|.{2,24}人民政府门户网站)', heading):
+        return True
+    path = urlsplit(item.url).path
+    return bool(re.fullmatch(r'/(?:so|search)(?:/.*)?', path, re.I)
+                and re.search(r'搜索结果|检索结果|站内搜索', item.title))
+
+
+def directory_articles(items, reader, router, offline):
+    """Use only the existing reader and same-host dated article links, never recurse."""
+    from .collect import parse_listing
+    seen = set()
+    for item in items:
+        if router and not router.permits(item.url):
+            candidate(item, 'outside_registry')
+            continue
+        if not directory_page(item):
+            yield item
+            continue
+        candidate(item, 'directory_page')
+        if offline or not reader or len(seen) >= 3 or item.url in seen:
+            continue
+        seen.add(item.url)
+        try:
+            links = parse_listing(reader.get(item.url), dict(
+                id='directory', url=item.url, name=item.source, category=item.category,
+                links='a[href]', allow_empty_listing=True))
+        except Exception as exc:
+            candidate(item, 'directory_unavailable', detail=type(exc).__name__)
+            continue
+        for link in links:
+            if (link.published and urlsplit(link.url).hostname == urlsplit(item.url).hostname
+                    and not directory_page(link) and (not router or router.permits(link.url))):
+                yield link
+
+
 def direction_batch(queue, picks, cfg, estimate, size, can_read=True, exploration_due=False,
                     analysis_counts=None, replacement_counts=None, source_counts=None,
                     trusted_undated_ids=None, allow_source_overflow=False):
@@ -485,10 +522,7 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
     recent_undated_ids = recent_undated_ids or {}
     retained = []
     router = getattr(provider, 'router', None)
-    for item in items:
-        if router and not router.permits(item.url):
-            candidate(item, 'outside_registry')
-            continue
+    for item in directory_articles(items, reader, router, offline):
         if router:
             item.sources = [s for s in item.sources if router.permits(s.get('url',''))]
         if state.deleted(item):

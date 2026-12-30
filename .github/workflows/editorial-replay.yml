@@ -1,0 +1,77 @@
+name: Isolated editorial replay
+on:
+  push:
+    branches: [test/editorial-replay-52662852850]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4
+      - run: uv sync --frozen --extra dev
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: '18205281274'
+          run-id: 52662852850
+          github-token: ${{ github.token }}
+          path: input
+      - name: Replay saved evidence
+        env:
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+        run: |
+          .venv/bin/python -u - <<'PY'
+          import os,json,datetime,pathlib
+          from brainsong.provider import OfficialGLM,CHAT
+          from brainsong.editor import summarize
+          from brainsong.verification import inspect_event
+          from brainsong.summary_review import review_summaries
+          from brainsong.state import State
+          from brainsong.model import Article
+          from brainsong.pipeline import directory_page
+          class Preview(OfficialGLM):
+              def post(self,url,payload,kind):
+                  assert kind=='chat' and url==CHAT and self.calls['chat']<10
+                  return super().post(url,payload,kind)
+              def chat(self,*args,**kwargs):
+                  data=super().chat(*args,**kwargs)
+                  print('RESULT',json.dumps(data,ensure_ascii=False)[:1700])
+                  return data
+          root=pathlib.Path('input')
+          day=datetime.date(2026,12,30)
+          state=State(':memory:')
+          p=Preview(os.environ.pop('ZHIPU_API_KEY'))
+          rows=[json.loads(l) for l in next(root.rglob('*.jsonl')).read_text().splitlines()]
+          def article(r):
+              return Article(**{k:v for k,v in r.items() if k in Article.__dataclass_fields__})
+          items=list(map(article,json.loads(next(root.rglob('brief.json')).read_text())['items']))
+          print('DIRECTORIES',sum(directory_page(article(r)) for r in rows if r.get('reason')=='approved' and r.get('category')=='政策'))
+          r=next(r for r in rows if r.get('id','').startswith('506f341') and r.get('summary'))
+          x=article(r)
+          x.body=r['summary']
+          try:
+              for i in [x,*items[:2]]:
+                  ok,date,focus,title,subject,category,tags=inspect_event(i,p,state,day)
+                  print('EVENT',i.title,ok,date or 'undated')
+                  if not ok: continue
+                  i.subject=subject
+                  if focus: i.summary=i.source_summary=focus
+                  if i is x:items.append(i)
+              for i in items:
+                  i.summary=i.source_summary
+                  i.summary_kind='source'
+                  summarize(i,p,state,day)
+                  print('DRAFT',i.summary)
+              review_summaries(items,p,state,day)
+              for i in items:print('FINAL',i.title,i.summary_check,i.summary)
+          finally:
+              print('USAGE',p.calls,p.usage,p.diagnostics[-1:])
+          PY
