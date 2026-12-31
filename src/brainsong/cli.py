@@ -1,4 +1,5 @@
 import argparse
+import os
 import json
 import signal
 import sys
@@ -142,6 +143,12 @@ def main():
                      fixture=Path(args.root) / args.fixture, state_path=args.state, resume=args.resume, cached_only=args.cached_only,
                      key_prompt=prompt_key)
         print(json.dumps(result, ensure_ascii=False))
+        if args.send and result.get('sent') and os.getenv('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf8') as output:
+                output.write('sent_day=' + today.isoformat() + '\n')
+        if args.send and result.get('empty_ok') and not result['items']:
+            print('本轮没有合格资讯，保留下一次检查。', flush=True)
+            return
         if args.send and not result['sent']:
             print('未完成发送，请查看候选数量和发送记录；本次任务不标记成功。', flush=True)
             raise SystemExit(2)

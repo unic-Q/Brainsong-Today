@@ -187,3 +187,58 @@ def test_long_english_quote_must_still_match_source():
     item = article('该研究使用条件流匹配预测睡眠脑电极端波谷。', text)
     check([item], Model(dict(id='1',status='ok',quotes=[text])))
     assert item.summary_check == 'passed'
+
+
+def test_feed_survives_security_page():
+    from brainsong.verification import verify_finalist
+    text = '神舞科技推出跨地域脑电超扫描系统，提供硬件与数据分析服务。' * 12
+    item = Article('神舞科技推出脑电超扫描系统', 'https://36kr.com/p/1', str(DAY),
+                   '36氪', summary=text, date_evidence='feed')
+    class Reader:
+        def get(self, url):
+            return '<html>正在进行安全检测</html>'
+    class Verify:
+        def chat(self, task, payload, **kwargs):
+            assert payload['body'] == text
+            return dict(relevant=True, single_event=True)
+    state = State(':memory:')
+    assert verify_finalist(item, Reader(), Verify(), state, DAY)
+    assert item.verification_basis == 'saved_source'
+    state.close()
+
+
+def test_math_normalization_and_real_conflict():
+    from brainsong.summary_review import review_issue, evidence_for
+    text = r'研究使用$\ell_1$回归，分数改善27.8%。'
+    item = article('研究使用ℓ1回归，分数改善27.8%。', text)
+    result = dict(status='ok', quotes=[text])
+    assert not review_issue(item, evidence_for(item), result)
+    item.summary = item.summary.replace('27.8','28.7')
+    assert '28.7' in review_issue(item, evidence_for(item), result)
+
+
+def test_promotions_and_headline():
+    from brainsong.summary_review import evidence_for
+    text = '研究团队用脑电头环控制模拟无人机，并调节灯光。'
+    item = article(text, 'Holiday Sale: 15% off storewide with code NEW\nShop Now\n'*60 + text)
+    item.display_title = '控制真实无人机'
+    assert evidence_for(item)['evidence'] == text
+    check([item], Model(dict(id=1,status='ok',quotes=[text],title_error=True)))
+    assert item.display_title == item.title and item.summary == text
+
+
+def test_cls_date_and_observation():
+    from brainsong.verification import _date_quote_matches
+    from brainsong.collect import metadata
+    from brainsong.pipeline import trusted_first_seen
+    x = Article('脑机接口进展', 'https://www.cls.cn/detail/2575049','','财联社',date_evidence='hint_unparsed')
+    source = dict(kind='html', category='资本', allow_recent_without_date=True)
+    state = State(':memory:')
+    state.retain_candidates([x], DAY)
+    assert trusted_first_seen([x],source,state,date(2026,12,31),3)[x.identity] == str(DAY)
+    assert not trusted_first_seen([x],source,state,date(2027,1,1),3)
+    metadata(x,'<span class="f-l m-r-10">2026-12-29 07:52 星期二</span>')
+    assert x.published == str(DAY)
+    assert _date_quote_matches('2026-12-27','局长27日主持召开会议',x.published)
+    assert not _date_quote_matches('2026-12-27','上月27日主持召开会议',x.published)
+    state.close()

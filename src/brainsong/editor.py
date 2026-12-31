@@ -531,7 +531,7 @@ def compact_title(item, provider, state, today):
     if len(item.title) <= 40:
         item.display_title = item.title
         return
-    key = "headline-v1:" + digest(json.dumps([getattr(provider, 'model', ''), item.title, item.summary]))
+    key = "headline-v2:" + digest(json.dumps([getattr(provider, 'model', ''), item.title, item.summary]))
     cached = state.get(key)
     if cached and cached.get("title"):
         record_reuse(provider, 'headline_hits')
@@ -540,7 +540,7 @@ def compact_title(item, provider, state, today):
     try:
         value = provider.chat(
             '将过长新闻标题改写为精炼、完整的中文标题，不按固定字数截断。保留主体、核心事件及必要限定，'
-            '不得新增事实、夸大效果或把历史研究写成新突破。去掉公文套话和不必要的编号。'
+            '保留模拟、原型、计划、预告等限定，不得将应用介绍写成新品发布，不得新增事实、夸大效果或把历史研究写成新突破。去掉公文套话和不必要的编号。'
             '标题独立于摘要，100字限制仅用于摘要，不是标题加摘要。返回 {"title":"精简标题"}。',
             {"original_title": item.title, "summary": item.summary})
         title = value.get("title")

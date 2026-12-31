@@ -19,6 +19,9 @@ routes:
   - [学术, 海外, [pubmed, nature-neuro, mit-lab], [EEG dataset release, ear EEG]]
   - [政策, 国内, [gov, miit-wap, most, beijing, shanghai], [脑机接口 政策, 神经数据, 脑机接口 产业扶持]]
 # 仅开放关键词发现，正文读取仍按地区、登记域名或经核对的媒体账号准入。
+explore_queries:
+  国内: [耳周脑电 新创企业, 脑电眼镜 产品发布, 无创脑机 接口开发平台, 学习耳机 专注力监测, 睡眠脑电 新品牌, 脑电传感 初创融资]
+  海外: [ear EEG startup, wearable EEG open SDK, EEG glasses prototype, neurofeedback headset startup, sleep EEG developer kit, neural earbuds launch]
 open_queries:
   国内: [脑电 融资, 脑电大模型, 脑机接口 新品, 脑电情绪识别, 脑电数据集, 脑机接口 注册证, 脑机接口 临床进展]
   海外: [EEG foundation model, Neural decoding, Neuralink BCI, Synchron BCI, wearable EEG, dry EEG electrodes, BCI clinical trial, EEG device clearance]

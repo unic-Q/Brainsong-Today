@@ -133,3 +133,39 @@ def test_prune_preserves_registered_release_but_not_expired_ordinary():
     assert db.cached(repo) and not db.deleted(repo)
     assert db.deleted(normal)
     db.close()
+
+
+def test_rolling_search_budget_and_exploration():
+    from brainsong import yield_stats
+    from datetime import timedelta
+    router, policy, _ = setup()
+    row = dict(site='techcrunch',term='EEG',bucket='核心',status='ok',
+               fresh=2,first_approved=1,first_verified=1,first_sent=1)
+    yield_stats.save(router.db,str(DAY-timedelta(days=1)),[row,dict(row,cached=True)])
+    yield_stats.save(router.db,str(DAY-timedelta(days=31)),[row])
+    router,policy,_ = setup(db=router.db)
+    assert router.site_history['techcrunch'] == (1,2,1,1,1)
+    assert router.rank('techcrunch','EEG') < router.rank('spectrum','EEG')
+    router.discover(policy['rules'],policy['exclude'])
+    assert len(router.explored)==7
+    assert sum(site=='open' for site,term in router.explored)==4
+
+
+def test_request_attribution_and_no_fake_delivery(tmp_path):
+    import json
+    from brainsong import yield_stats
+    a=Article('EEG','https://example.org/news',str(DAY),'test')
+    path=tmp_path/'events.log'
+    rows=[]
+    for i in ['a','b']:
+        rows.extend([dict(event='query_start',query_id=i,source=i,topic='核心',query='EEG'),
+                     dict(event='result',query_id=i,id=a.identity),
+                     dict(event='query_end',query_id=i,status='ok',results=1)])
+    rows.extend(dict(event='candidate',reason=k,id=a.identity) for k in ('pool','approved','verified'))
+    path.write_text('\n'.join(map(json.dumps,rows)),encoding='utf8')
+    queries,_=yield_stats.summarize(path,[a],False,set())
+    assert [q['fresh'] for q in queries]==[1,0]
+    assert [q['approved'] for q in queries]==[1,1]
+    assert not any(q['sent'] for q in queries)
+    queries,_=yield_stats.summarize(path,[a],True,set())
+    assert sum(q['first_sent'] for q in queries)==1

@@ -17,7 +17,7 @@ def main():
         response.raise_for_status()
         artifacts = response.json()['artifacts']
         valid = []
-        for artifact in artifacts:
+        for artifact in sorted(artifacts, key=lambda a: a['created_at'], reverse=True):
             if artifact['expired'] or artifact.get('workflow_run', {}).get('head_branch') != branch:
                 continue
             run = client.get(base+'/actions/runs/'+str(artifact['workflow_run']['id']))
@@ -25,6 +25,7 @@ def main():
             info = run.json()
             if info.get('path') == '.github/workflows/daily.yml' and info.get('event') in {'schedule','workflow_dispatch'}:
                 valid.append(artifact)
+                break
         if not valid:
             if artifacts or os.getenv('INITIALIZE_STATE') != 'true':
                 raise RuntimeError('History missing; only explicit first-run initialization is allowed')

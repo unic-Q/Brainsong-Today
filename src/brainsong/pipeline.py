@@ -14,7 +14,7 @@ import yaml
 
 from repo_courier.pushers.feishu import FeishuPusher
 from repo_courier.matching import match_rule
-from . import major, routing
+from . import major, routing, yield_stats
 from .collect import REPOSITORY_KINDS, Reader, bing_news, collect_source, collect_wechat, from_search, metadata
 from .editor import same_event, compact_title, display_summary, usable_summary, merge, merge_event_reports, prepare, relevance_filter, render, select, summarize
 from .model import Article, digest, ranking_score, shortlist_score, freshness_factor, source_factor, source_key, star_text, verified_arxiv_date
@@ -320,7 +320,8 @@ def trusted_first_seen(items, source, state, today, lookback_days):
         return {}
     eligible = {}
     for item in items:
-        if item.published or item.date_evidence != 'no_date_hint':
+        if item.published or (item.date_evidence != 'no_date_hint' and not (
+                source.get('allow_recent_without_date') and item.date_evidence == 'hint_unparsed')):
             continue
         first_seen = state.first_seen(item)
         if not first_seen and state.ever_seen(item):
@@ -650,23 +651,12 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
                     continue
                 metadata_reads += 1
                 progress('article read', article=cursor-len(raw)+offset)
-                listing_date_evidence = item.date_evidence
                 version_date = item.published if item.date_evidence == 'arxiv_version' else ''
                 try:
                     metadata(item, reader.get(item.url))
                     if version_date:
                         item.published = version_date
                         item.date_evidence = 'arxiv_version'
-                    # First discovery is a freshness signal, not a publication date.
-                    # Only trusted, configured industry/capital listings may use it.
-                    if (not item.published and item.identity in recent_undated_ids
-                            and listing_date_evidence == 'no_date_hint'
-                            and item.date_evidence == 'no_date_hint'):
-                        first_seen = recent_undated_ids[item.identity]
-                        item.published = first_seen
-                        item.first_reported = first_seen
-                        item.date_evidence = 'recent_first_seen'
-                        progress('recent first seen', article=cursor-len(raw)+offset)
                     if router:
                         router.reads[item.identity] = bool(item.body)
                     candidate(item, 'detail_checked')
@@ -689,6 +679,16 @@ def process_candidates(items, cfg, rules, exclusions, state, provider, reader, t
                     if version_date:
                         item.published = version_date
                         item.date_evidence = 'arxiv_version'
+            if not item.published and item.identity in recent_undated_ids:
+                first = state.first_seen(item) or recent_undated_ids[item.identity]
+                try:
+                    age = (today - date.fromisoformat(first[:10])).days
+                except ValueError:
+                    age = -1
+                if 0 <= age < cfg['lookback_days']:
+                    item.first_reported = item.published = first
+                    item.date_evidence = 'recent_first_seen'
+                    candidate(item, 'first_seen_fallback', observed=first)
             item.competitor_event = competitor_event(item, cfg)
             # In strict mode, a page whose newly discovered date is already
             # outside the window must not refresh the candidate store.
@@ -1355,13 +1355,22 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
         rows = state.db.execute("SELECT day,stage,detail FROM errors WHERE day=?", (today.isoformat(),)).fetchall()
         (logs / f"{today.isoformat()}.log").write_text("\n".join(" | ".join(r) for r in rows), encoding="utf-8")
         return {"search_log": str(search_path), "report": str(out / "brief.md"), "items": len(picks),
-                "sent": delivered, "calls": provider.calls, "errors": len(rows)}
+                "sent": delivered, "calls": provider.calls, "errors": len(rows),
+                "empty_ok": bool(send and not picks and pool and not provider.search_overdue
+                                 and not any(stage == 'AI相关性筛选' for _,stage,_ in rows)
+                                 and not any(d.get('http',0) >= 400 for d in provider.diagnostics if isinstance(d.get('http'),int)))}
     finally:
         for observation in reader.observations:
             if observation.get('stage') != 'date_parse':
                 log('source_detail', **observation)
         if router:
             summary = router.feedback(locals().get('audits', {}), locals().get('picks', []))
+            try:
+                summary['yield'] = yield_stats.report(router, Path(search_path),locals().get('picks',[]),
+                    locals().get('delivered',False),send and not (resume or cached_only))
+                yield_stats.export(summary['yield'],Path(search_path))
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                log('yield_report_error', error=type(exc).__name__)
             path = Path(search_path).with_suffix('.metrics.json')
             path.write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
         log('summary', sources=source_stats, search_calls=provider.calls.get('search', 0),
