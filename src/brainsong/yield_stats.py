@@ -24,7 +24,7 @@ def strength(values):
     return min(3, (.05*fresh + .35*approved + verified + 2*sent)/(n+5)*4)
 
 
-def summarize(path, picks, delivered, allowed):
+def summarize(path, picks, delivered, allowed, seen=None):
     queries, stages, aliases = {}, defaultdict(set), {}
     unknown = Counter()
     for a in picks:
@@ -63,36 +63,43 @@ def summarize(path, picks, delivered, allowed):
     def resolve(i):
         return aliases.get(aliases.get(i,i), aliases.get(i,i))
     groups = {k:{resolve(i) for i in stages[k]} for k in ('pool','approved','verified','selected','sent')}
-    seen = set()
+    seen = set() if seen is None else seen
     for q in queries.values():
         hits = {resolve(i) for i in q.pop('hits')}
         ids = hits & groups['pool']
         q['unique'] = len(ids)
-        novel = ids - seen
-        seen.update(ids)
-        q['fresh'] = len(novel)
-        for k in ('approved','verified','selected','sent'):
-            q[k] = len(ids & groups[k])
-            q['first_'+k] = len(novel & groups[k])
+        for k in ('pool','approved','verified','selected','sent'):
+            stage_ids = ids & groups[k]
+            credits = {k+':'+i for i in stage_ids}
+            q['fresh' if k=='pool' else 'first_'+k] = len(credits-seen)
+            seen.update(credits)
+            if k != 'pool':
+                q[k] = len(stage_ids)
     return list(queries.values()), dict(unknown.most_common(25))
 
 
 def save(db, day, rows):
     with db:
-        for q in rows:
-            if q['bucket']=='直连' or q.get('cached') or q['status']!='ok':
-                continue
-            db.execute("""INSERT INTO search_yield_daily VALUES(?,?,?,1,?,?,?,?)
-                ON CONFLICT(day,site,term) DO UPDATE SET calls=calls+1,
-                fresh=fresh+excluded.fresh,approved=approved+excluded.approved,
-                verified=verified+excluded.verified,sent=sent+excluded.sent""",
-                (day,q['site'],q['term'],q['fresh'],q['first_approved'],q['first_verified'],q['first_sent']))
+        _save(db, day, rows)
 
 
+def _save(db, day, rows):
+    for q in rows:
+        if q['bucket']=='直连' or q.get('cached') or q['status']!='ok':
+            continue
+        db.execute("""INSERT INTO search_yield_daily VALUES(?,?,?,1,?,?,?,?)
+            ON CONFLICT(day,site,term) DO UPDATE SET calls=calls+1,
+            fresh=fresh+excluded.fresh,approved=approved+excluded.approved,
+            verified=verified+excluded.verified,sent=sent+excluded.sent""",
+            (day,q['site'],q['term'],q['fresh'],q['first_approved'],q['first_verified'],q['first_sent']))
 def report(router, path, picks, delivered, formal):
-    rows, domains = summarize(path,picks,delivered,router.allow)
+    seen = set()
+    db = router.db
     if formal:
-        save(router.db,router.daily,rows)
+        db.execute('CREATE TABLE IF NOT EXISTS request_history(day TEXT,id TEXT,payload TEXT,PRIMARY KEY(day,id))')
+        db.execute('CREATE TABLE IF NOT EXISTS daily_credits(day TEXT,identity TEXT,PRIMARY KEY(day,identity))')
+        seen.update(r[0] for r in db.execute('SELECT identity FROM daily_credits WHERE day=?',(router.daily,)))
+    rows, domains = summarize(path,picks,delivered,router.allow,seen)
     totals = defaultdict(Counter)
     for q in rows:
         q['exploration'] = (q['site'],q['term']) in router.explored
@@ -105,21 +112,47 @@ def report(router, path, picks, delivered, formal):
         values = router.site_history.get(site,(0,)*5)
         totals[site]['previous_30d'] = dict(zip(('calls','fresh','approved','verified','sent'),values))
         totals[site]['boost'] = round(strength(values),3)
+    if formal:
+        with db:
+            db.execute('DELETE FROM request_history WHERE day<?',(str(router.today-timedelta(days=29)),))
+            db.execute('DELETE FROM daily_credits WHERE day<?',(router.daily,))
+            db.executemany('INSERT OR IGNORE INTO daily_credits VALUES (?,?)',((router.daily,i) for i in seen))
+            for q in rows:
+                added = db.execute('INSERT OR IGNORE INTO request_history VALUES (?,?,?)',
+                                   (router.daily,q['id'],json.dumps(q,ensure_ascii=False))).rowcount
+                if added:
+                    _save(db,router.daily,[q])
     return dict(requests=rows, sources=dict(totals), discovery_domains=domains)
 
 
-def export(data,path):
+def export(router,folder):
     import csv
-    for name, keys, headers in [
-        ('requests', 'site bucket term status cached exploration raw unique fresh approved verified selected sent',
-         '信源 方向 查询词 状态 命中缓存 探索 返回数 入池去重 首次入池 评分通过 核验通过 入选 送达'),
-        ('sources','site requests searches exploration fresh first_approved first_verified first_selected first_sent calls verified sent boost',
-         '信源 请求次数 搜索次数 探索次数 首次入池 首次评分通过 首次核验通过 首次入选 首次送达 近30天搜索 近30天核验通过 近30天送达 分配加分')]:
-        rows = data['requests'] if name=='requests' else [
-            dict(v,site=k,**v.get('previous_30d',{})) for k,v in sorted(data['sources'].items())]
-        with path.with_suffix('.'+name+'.csv').open('w',encoding='utf-8-sig',newline='') as f:
+    start = str(router.today-timedelta(days=29))
+    totals = {site:Counter() for site in router.sites}
+    rows = []
+    for day,payload in router.db.execute(
+            'SELECT day,payload FROM request_history WHERE day BETWEEN ? AND ? ORDER BY day,rowid',
+            (start,router.daily)):
+        q = json.loads(payload)
+        rows.append(dict(q,day=day))
+        t = totals.setdefault(q['site'],Counter())
+        t['requests'] += 1
+        t['searches'] += int(q['bucket']!='直连' and not q.get('cached'))
+        t['failed'] += int(q['status']=='failed')
+        for k in ('fresh','first_approved','first_verified','first_selected','first_sent','exploration'):
+            t[k] += q[k]
+    sources = [dict(v,site=k,start=start,end=router.daily,
+                    boost=round(strength(router.site_history.get(k,(0,)*5)),3))
+               for k,v in sorted(totals.items())]
+    folder.mkdir(exist_ok=True,parents=True)
+    for name, records, keys, headers in [
+        ('搜索效果明细',rows,'day id site bucket term status cached exploration raw unique fresh approved verified selected sent',
+         '日期 请求编号 信源 方向 查询词 状态 命中缓存 探索 返回数 入池去重 当日首次入池 评分通过 核验通过 入选 送达'),
+        ('信源效果统计',sources,'start end site requests searches failed exploration fresh first_approved first_verified first_selected first_sent boost',
+         '起始日期 截止日期 信源 请求次数 搜索次数 失败次数 探索次数 首次入池 首次评分通过 首次核验通过 首次入选 首次送达 今日分配加分')]:
+        with (folder/(name+'.csv')).open('w',encoding='utf-8-sig',newline='') as f:
             writer=csv.writer(f)
             writer.writerow(headers.split())
-            for row in rows:
+            for row in records:
                 cells=[row.get(k,0) for k in keys.split()]
                 writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@')) else v for v in cells])

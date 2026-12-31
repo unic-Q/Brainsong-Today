@@ -1368,7 +1368,8 @@ def _run(root, today, cfg, rules, exclusions, sources, key, search_path,
             try:
                 summary['yield'] = yield_stats.report(router, Path(search_path),locals().get('picks',[]),
                     locals().get('delivered',False),send and not (resume or cached_only))
-                yield_stats.export(summary['yield'],Path(search_path))
+                if send and not (resume or cached_only):
+                    yield_stats.export(router,root / 'reports')
             except (OSError, ValueError, sqlite3.Error) as exc:
                 log('yield_report_error', error=type(exc).__name__)
             path = Path(search_path).with_suffix('.metrics.json')

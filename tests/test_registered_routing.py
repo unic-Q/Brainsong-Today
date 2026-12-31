@@ -169,3 +169,36 @@ def test_request_attribution_and_no_fake_delivery(tmp_path):
     assert not any(q['sent'] for q in queries)
     queries,_=yield_stats.summarize(path,[a],True,set())
     assert sum(q['first_sent'] for q in queries)==1
+
+
+def test_rolling_exports(tmp_path):
+    import csv
+    import json
+    from datetime import timedelta
+    from brainsong import yield_stats
+    router,_,_ = setup()
+    item=Article('EEG','https://techcrunch.com/topic',str(DAY),'test')
+    path=tmp_path/'input.log'
+    def run(offset, key, sent=False):
+        router.today=DAY+timedelta(days=offset)
+        router.daily=str(router.today)
+        path.write_text('\n'.join(map(json.dumps,[
+            dict(event='query_start',query_id=key,source='techcrunch',topic='核心',query='EEG'),
+            dict(event='result',query_id=key,id=item.identity),
+            dict(event='query_end',query_id=key,status='ok',results=1),
+            dict(event='candidate',reason='pool',id=item.identity)])),encoding='utf8')
+        yield_stats.report(router,path,[item],sent,True)
+        yield_stats.export(router,tmp_path)
+    run(0,'a')
+    run(0,'a')
+    run(0,'b',True)
+    run(29,'c')
+    def read(name):
+        with (tmp_path/(name+'.csv')).open(encoding='utf-8-sig') as f:
+            return list(csv.DictReader(f))
+    assert len(read('搜索效果明细'))==3
+    stats=next(r for r in read('信源效果统计') if r['信源']=='techcrunch')
+    assert stats['首次入池']=='2' and stats['首次送达']=='1'
+    run(30,'d')
+    assert len(list(tmp_path.glob('*.csv')))==2
+    assert [r['请求编号'] for r in read('搜索效果明细')]==['c','d']
