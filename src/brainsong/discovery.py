@@ -98,6 +98,14 @@ def discover(router):
     queries = plan['open_queries']
     accounts = plan.get('netease_accounts', {})
     topics = [(r, term) for r, terms in queries.items() for term in terms]
+    # Four discovery slots replace broad queries, never add to the daily cap.
+    for region, terms in plan.get('explore_queries', {}).items():
+        positions = [i for i,(r,_) in enumerate(topics) if r == region]
+        count = min(len(positions),len(terms), (router.open_slots + int(region=='国内'))//2)
+        for offset in range(count):
+            term = terms[(router.today.toordinal()*count + offset) % len(terms)]
+            topics[positions[-1-offset]] = (region,term)
+            router.explored.add(('open',term))
     # Even a high-volume portal can consume only a few HTTP reads per run.
     checked = {}
     leads = []

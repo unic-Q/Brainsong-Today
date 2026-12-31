@@ -10,7 +10,7 @@ import unicodedata
 from datetime import date, timedelta
 from urllib.parse import urlsplit
 
-from .collect import date_text, metadata
+from .collect import clean_article, date_text, metadata
 from .model import Article, digest
 from .search_log import candidate
 from .provider import QualityError, record_reuse
@@ -69,6 +69,11 @@ def _date_quote_matches(value, quote, publication_date=''):
     if published and re.search(r'今天|今日|当日|本日', quote) and day == published:
         return True
     if published and re.search(r'昨天|昨日', quote) and day == published - timedelta(days=1):
+        return True
+    if (published and day.year == published.year and day.month == published.month
+            and 0 <= (published - day).days <= 7
+            and not re.search(r'月|上旬|上周|去年|此前|20\d\d年', quote)
+            and re.search(rf'(?<!\d)0?{day.day}日(?!前|内|后|以来)', quote)):
         return True
     patterns = (rf'(?<!\d)0?{day.month}\s*月\s*0?{day.day}(?!\d)\s*日?',
                 rf'(?<!\d){day.month:02d}[-/.]{day.day:02d}(?!\d)',
@@ -198,7 +203,7 @@ def inspect_event(item, provider, state=None, today=None, *, aliases=None):
             '若没有可核实的单一事件，single_event=false。只有正文明确否定标题核心事实时，contradicted=true，contradiction_quote逐字引用否定该事实的原句；证据不足不算否定。'
             '必须区分旧事新报、背景介绍与新发生的动作；只凭网页发布日期不能推断事件日期。'
             'event_date用YYYY-MM-DD；正文无明确事件日期时留空，不要把网页发布日期冒充事件日期。'
-            'date_quote必须原样复制正文中证明事件日期的短片段，不能改写；近日不足以证明三天内。'
+            'date_quote必须原样复制正文中证明事件日期的短片段，不能改写；近日不足以证明三天内。仅写几日且可由正文发布日期明确推断本月时，按该日并引用原句。'
             '仅重大旧事件首次公开且有实质新增信息时，disclosure_quote逐字引用正文中明确首次披露及日期的同一句话，其他情况留空。'
             'focus_quote是正文中直接描述主体、动作、结果的连续片段，最多350字；'
             '普通单篇文章也优先给出，不能用无关产品或背景段落。'
@@ -329,6 +334,10 @@ def verify_finalist(item, reader, provider, state, today, *, offline=False, alia
     # Earlier metadata enrichment may already have read this exact page.
     page = item if (item.body and item.date_evidence in
                     {'article_meta', 'article_visible', 'recent_first_seen', 'repository_created'}) else None
+    if page is not None:
+        page.body = clean_article(page.body)
+        if not page.body:
+            page = None
     page_html = ''
     for url in urls:
         if page is not None:
@@ -351,6 +360,14 @@ def verify_finalist(item, reader, provider, state, today, *, offline=False, alia
         except Exception as exc:
             state.record_source_check(urlsplit(url).hostname or '', today, 'read_failed', type(exc).__name__)
             state.error(today, '全文读取:' + (urlsplit(url).hostname or ''), exc)
+    recovered = False
+    if page is None:
+        excerpt = clean_article(item.source_excerpt or item.body)
+        if item.date_evidence == 'feed' and len(clean_article(item.source_summary)) > len(excerpt):
+            excerpt = clean_article(item.source_summary)
+        if len(excerpt) >= 250 and item.summary_kind not in {'search', 'wechat_title'}:
+            page = Article(item.title, item.url, item.published, item.source, body=excerpt)
+            recovered = True
     if page is None:
         if roundup:
             return reject('全文核对', 'unverified_roundup', 'unreadable')
@@ -370,6 +387,9 @@ def verify_finalist(item, reader, provider, state, today, *, offline=False, alia
             item.summary_kind = 'link_only'
             return True
         return reject('全文核对', 'no_readable_page', 'unreadable')
+    if recovered:
+        from .search_log import candidate as record_candidate
+        record_candidate(item, 'saved_source_review', characters=len(page.body))
     verified_summary = page.summary if page is not item or item.summary_kind != 'search' else ''
     item.body = page.body
     item.source_excerpt = page.body[:6000]
@@ -430,5 +450,5 @@ def verify_finalist(item, reader, provider, state, today, *, offline=False, alia
         if permalink:
             item.url = permalink
     item.content_verified = True
-    item.verification_basis = 'original_page'
+    item.verification_basis = 'saved_source' if recovered else 'original_page'
     return True

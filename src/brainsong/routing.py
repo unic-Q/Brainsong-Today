@@ -6,7 +6,7 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from . import discovery, doubao
+from . import discovery, doubao, yield_stats
 from .collect import from_search
 from .model import digest
 from .search_log import log, web_search
@@ -55,6 +55,10 @@ def load_plan(plan, sources):
         check_terms(region, terms)
         if len(terms) > (7 if region == '国内' else 8) or len(set(terms)) != len(terms):
             raise ValueError('开放发现关键词重复或超限')
+    for region,terms in plan.get('explore_queries',{}).items():
+        check_terms(region,terms)
+        if len(set(terms)) != len(terms) or set(terms) & set(plan['open_queries'][region]):
+            raise ValueError('探索词重复')
     check_terms('国内', [plan['open_reserve']])
     for account, name in plan.get('netease_accounts', {}).items():
         if not re.fullmatch(r'T[0-9]+', str(account)) or not isinstance(name, str) or not name.strip():
@@ -97,6 +101,17 @@ class Router:
         self.reads = {}
         self.empty_streak = 0
         self.stats = []
+        self.explored = set()
+        self.trial_buckets = set()
+        self.yields = yield_stats.history(db,today)
+        self.site_history = {}
+        for (site,_), counts in self.yields.items():
+            prior = self.site_history.get(site,(0,)*5)
+            self.site_history[site] = tuple(a+b for a,b in zip(prior,counts))
+        # Keep historical signals stable across same-day retries.
+        self.explore_slots = round(sum(v for k,v in self.plan['limits'].items()
+                                       if k != '公众号追溯') * cfg.get('exploration_ratio',.10))
+        self.open_slots = min(self.plan['limits']['开放发现'], (self.explore_slots+1)//2)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS search_spend(day TEXT, bucket TEXT, region TEXT, n INTEGER,
                 PRIMARY KEY(day,bucket,region));
@@ -184,7 +199,8 @@ class Router:
         t = self.history('term:'+site+':'+term)
         return (5*(t.get('wx',0)>=3 or t.get('empty',0)>=3)
                 + 3*(h.get('bad',0)>.7) + 2*(site in self.failed)
-                + (h.get('empty',0)>=3) - min(2,h.get('wins',0)) - min(1,t.get('wins',0)))
+                + (h.get('empty',0)>=3) - yield_stats.strength(self.site_history.get(site,(0,)*5))
+                - yield_stats.strength(self.yields.get((site,term),(0,)*5)))
 
     def direct(self, spec, items, error=''):
         sid=spec['id']
@@ -308,11 +324,23 @@ class Router:
         def priority(site):
             domain = self.hosts[site]
             return self.rank(site, term) + self.site_usage[domain] + (self.competitor_usage[domain] if competitor else 0)
-        site = min(options, key=priority)
+        trial = (bucket in ('核心','资本','学术') and index == (0 if bucket=='学术' else self.today.toordinal()%3)
+                 and len(self.trial_buckets) < self.explore_slots-self.open_slots
+                 and bucket not in self.trial_buckets)
+        if trial:
+            site = min(options,key=lambda s:(max(self.history('term:'+s+':'+term).get(k,0)
+                                                for k in ('empty','wx'))>=3 or s in self.failed,
+                       self.yields.get((s,term),(0,))[0],
+                       self.site_history.get(s,(0,))[0],self.site_usage[self.hosts[s]]))
+        else:
+            site = min(options, key=priority)
         window='oneMonth' if bucket=='竞品补搜' else 'oneWeek'
         old = len(self.done)
         rows = self.lookup(bucket,region,site,term,window,protected)
         if len(self.done) > old:
+            if trial:
+                self.explored.add((site,term))
+                self.trial_buckets.add(bucket)
             self.site_usage[self.hosts[site]] += 1
             if competitor:
                 self.competitor_usage[self.hosts[site]] += 1

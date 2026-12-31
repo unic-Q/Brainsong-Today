@@ -92,6 +92,7 @@ jobs:
           DAILY_DELIVERY: ${{ (github.event_name == 'schedule' || inputs.daily_delivery) && !inputs.prune_only }}
         run: uv run python tools/daily_delivery_guard.py
       - name: Collect, select and deliver
+        id: deliver
         if: steps.restore.outcome == 'success' && inputs.rollback_test_run_id == '' && inputs.clear_review_day == '' && steps.daily_guard.outputs.should_run == 'true'
         env:
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
@@ -121,6 +122,9 @@ jobs:
           path: state/*.sqlite3
           retention-days: 90
           if-no-files-found: error
+      - name: Confirm delivery ${{ steps.deliver.outputs.sent_day }}
+        if: steps.deliver.outputs.sent_day != '' && (github.event_name == 'schedule' || inputs.daily_delivery)
+        run: echo "Daily delivery confirmed"
       - name: Preserve reports and failure logs
         if: always()
         uses: actions/upload-artifact@v6

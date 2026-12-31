@@ -179,6 +179,23 @@ class Reader:
         return self.raw(url)
 
 
+def clean_article(text):
+    lines = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or re.search(r'^(?:shop now|skip to (?:main )?content|sign in|加入购物车|网站导航)$|'
+                                 r'holiday sale:|off storewide with code|^(?:很抱歉，当前没有启用javascript|请开启JavaScript)', line, re.I):
+            continue
+        if line not in lines[-20:]:
+            lines.append(line)
+    result = '\n'.join(lines)
+    if len(result) < 1500 and re.search(
+            r'正在进行安全检测|访问安全验证|请完成安全验证|请拖动滑块|验证您是人类|'
+            r'checking your browser|verify you are human|just a moment\.\.\.|请登录后查看全文', result, re.I):
+        return ''
+    return result
+
+
 def metadata(item, html):
     if urlsplit(item.url).hostname == "mp.weixin.qq.com":
         from .wechat import parse_article
@@ -242,6 +259,8 @@ def metadata(item, html):
     selector = selectors.get(host, 'time, .date, .time, .publish-time, .article-info, .releaseTime, .detail-info')
     if host.endswith('.eastmoney.com'):
         selector = '.infos, .time-source .item, time, .date, .publish-time'
+    if host in {'cls.cn', 'www.cls.cn'} and re.fullmatch(r'/detail/\d+/?', urlsplit(item.url).path):
+        selector = '.f-l.m-r-10, time, .publish-time, .article-info'
     if item.date_evidence != 'article_meta':
         for node in soup.select(selector):
             found = date_text(node.get('datetime', '') + ' ' + node.get_text(' ', strip=True))
@@ -257,7 +276,7 @@ def metadata(item, html):
     for node in soup.select("script,style,nav,footer,header,aside"):
         node.decompose()
     content = soup.select_one("article, .article-content, .TRS_Editor, main") or soup
-    item.body = content.get_text("\n", strip=True)[:20000]
+    item.body = clean_article(content.get_text("\n", strip=True)[:60000])[:20000]
     origin = re.search(r"(?:转载自|来源[：:])\s*([^\s，。<]{2,25})", item.body)
     if origin:
         item.origin = origin[1]

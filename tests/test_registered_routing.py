@@ -133,3 +133,72 @@ def test_prune_preserves_registered_release_but_not_expired_ordinary():
     assert db.cached(repo) and not db.deleted(repo)
     assert db.deleted(normal)
     db.close()
+
+
+def test_rolling_search_budget_and_exploration():
+    from brainsong import yield_stats
+    from datetime import timedelta
+    router, policy, _ = setup()
+    row = dict(site='techcrunch',term='EEG',bucket='核心',status='ok',
+               fresh=2,first_approved=1,first_verified=1,first_sent=1)
+    yield_stats.save(router.db,str(DAY-timedelta(days=1)),[row,dict(row,cached=True)])
+    yield_stats.save(router.db,str(DAY-timedelta(days=31)),[row])
+    router,policy,_ = setup(db=router.db)
+    assert router.site_history['techcrunch'] == (1,2,1,1,1)
+    assert router.rank('techcrunch','EEG') < router.rank('spectrum','EEG')
+    router.discover(policy['rules'],policy['exclude'])
+    assert len(router.explored)==7
+    assert sum(site=='open' for site,term in router.explored)==4
+
+
+def test_request_attribution_and_no_fake_delivery(tmp_path):
+    import json
+    from brainsong import yield_stats
+    a=Article('EEG','https://example.org/news',str(DAY),'test')
+    path=tmp_path/'events.log'
+    rows=[]
+    for i in ['a','b']:
+        rows.extend([dict(event='query_start',query_id=i,source=i,topic='核心',query='EEG'),
+                     dict(event='result',query_id=i,id=a.identity),
+                     dict(event='query_end',query_id=i,status='ok',results=1)])
+    rows.extend(dict(event='candidate',reason=k,id=a.identity) for k in ('pool','approved','verified'))
+    path.write_text('\n'.join(map(json.dumps,rows)),encoding='utf8')
+    queries,_=yield_stats.summarize(path,[a],False,set())
+    assert [q['fresh'] for q in queries]==[1,0]
+    assert [q['approved'] for q in queries]==[1,1]
+    assert not any(q['sent'] for q in queries)
+    queries,_=yield_stats.summarize(path,[a],True,set())
+    assert sum(q['first_sent'] for q in queries)==1
+
+
+def test_rolling_exports(tmp_path):
+    import csv
+    import json
+    from datetime import timedelta
+    from brainsong import yield_stats
+    router,_,_ = setup()
+    item=Article('EEG','https://techcrunch.com/topic',str(DAY),'test')
+    path=tmp_path/'input.log'
+    def run(offset, key, sent=False):
+        router.today=DAY+timedelta(days=offset)
+        router.daily=str(router.today)
+        path.write_text('\n'.join(map(json.dumps,[
+            dict(event='query_start',query_id=key,source='techcrunch',topic='核心',query='EEG'),
+            dict(event='result',query_id=key,id=item.identity),
+            dict(event='query_end',query_id=key,status='ok',results=1),
+            dict(event='candidate',reason='pool',id=item.identity)])),encoding='utf8')
+        yield_stats.report(router,path,[item],sent,True)
+        yield_stats.export(router,tmp_path)
+    run(0,'a')
+    run(0,'a')
+    run(0,'b',True)
+    run(29,'c')
+    def read(name):
+        with (tmp_path/(name+'.csv')).open(encoding='utf-8-sig') as f:
+            return list(csv.DictReader(f))
+    assert len(read('搜索效果明细'))==3
+    stats=next(r for r in read('信源效果统计') if r['信源']=='techcrunch')
+    assert stats['首次入池']=='2' and stats['首次送达']=='1'
+    run(30,'d')
+    assert len(list(tmp_path.glob('*.csv')))==2
+    assert [r['请求编号'] for r in read('搜索效果明细')]==['c','d']
